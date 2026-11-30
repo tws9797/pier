@@ -1,6 +1,6 @@
 [package]
 name = "pier"
-version = "0.1.8"
+version = "0.1.9"
 description = "A lightweight Docker manager for Windows + WSL2"
 authors = ["you"]
 edition = "2021"
@@ -23,6 +23,7 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
 bytes = "1"
 tauri-plugin-updater = "2"
+tempfile = "3"
 
 [profile.release]
 codegen-units = 1

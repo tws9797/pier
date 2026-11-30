@@ -10,7 +10,8 @@
 //! make that happen: it would stop everything running in every distro.
 
 use serde::Serialize;
-use std::path::PathBuf;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -70,6 +71,31 @@ fn read() -> Result<(String, Encoding), String> {
     }
 }
 
+fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    // Each save stages a separate file beside the destination for atomic replacement.
+    let directory = path.parent().unwrap_or_else(|| Path::new("."));
+    let mut staged = tempfile::NamedTempFile::new_in(directory)?;
+    staged.write_all(bytes)?;
+
+    // Close the write handle before Windows replaces the destination. Another
+    // process may still have it open, so briefly retry access and sharing errors
+    // using the same fully written file.
+    let mut staged = staged.into_temp_path();
+    for delay in [1, 2, 4, 8, 16] {
+        match staged.persist(path) {
+            Ok(()) => return Ok(()),
+            // ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION.
+            Err(error) if cfg!(windows) && matches!(error.error.raw_os_error(), Some(5 | 32 | 33)) => {
+                staged = error.path;
+                std::thread::sleep(std::time::Duration::from_millis(delay));
+            }
+            Err(error) => return Err(error.error),
+        }
+    }
+    staged.persist(path)?;
+    Ok(())
+}
+
 pub fn memory() -> Result<Memory, String> {
     let limit = limit_in(&read()?.0);
     Ok(Memory { limit_gb: limit.as_deref().and_then(whole_gb), limit, total_gb: total_gb() })
@@ -89,15 +115,8 @@ pub fn set_memory(gb: Option<u32>) -> Result<Memory, String> {
     }
     let after = with_limit(&before, gb.map(|gb| format!("{gb}GB")).as_deref());
     if after != before {
-        // Written beside the file and moved over it, so that a failure half
-        // way leaves the old file and not a cut-off one.
-        let fresh = path.with_extension("wslconfig.pier-new");
-        std::fs::write(&fresh, encode(&after, encoding))
-            .and_then(|_| std::fs::rename(&fresh, &path))
-            .map_err(|e| {
-                let _ = std::fs::remove_file(&fresh);
-                format!("Could not write {}: {e}", path.display())
-            })?;
+        write(&path, &encode(&after, encoding))
+            .map_err(|e| format!("Could not write {}: {e}", path.display()))?;
     }
     memory()
 }
@@ -117,10 +136,16 @@ pub fn set_memory(gb: Option<u32>) -> Result<Memory, String> {
 
 const MARK: char = '\u{feff}';
 
-/// `[wsl2]` -> `wsl2`, for a line that opens a section.
-fn section(line: &str) -> Option<String> {
-    let line = line.split('#').next()?.trim();
-    line.strip_prefix('[')?.strip_suffix(']').map(|name| name.trim().to_ascii_lowercase())
+/// Section and key names begin with a letter, followed by letters or digits.
+fn valid_name(name: &str) -> bool {
+    let mut letters = name.bytes();
+    letters.next().is_some_and(|c| c.is_ascii_alphabetic()) && letters.all(|c| c.is_ascii_alphanumeric())
+}
+
+fn section(line: &str) -> Option<&str> {
+    let header = line.split('#').next()?.trim_matches([' ', '\t']);
+    let name = header.strip_prefix('[')?.strip_suffix(']')?;
+    valid_name(name).then_some(name)
 }
 
 /// What follows the `=`, if WSL reads this line as `key = value`: a key is
@@ -128,8 +153,7 @@ fn section(line: &str) -> Option<String> {
 fn value_part(line: &str) -> Option<(&str, &str)> {
     let (key, value) = line.split_once('=')?;
     let key = key.trim_matches([' ', '\t']);
-    let mut letters = key.chars();
-    (letters.next()?.is_ascii_alphabetic() && letters.all(|c| c.is_ascii_alphanumeric())).then_some((key, value))
+    valid_name(key).then_some((key, value))
 }
 
 /// Whether a value that reads `text` on this line goes on on the next one.
@@ -173,23 +197,47 @@ fn entries(text: &str) -> Vec<Vec<&str>> {
     out
 }
 
-/// The value of a `memory = ...` line, if this is one (and not a comment):
-/// without a comment after it and without quotes around it.
-fn memory_value(line: &str) -> Option<String> {
+/// The unparsed value from a line that assigns memory.
+fn memory_value(line: &str) -> Option<&str> {
     let (key, value) = value_part(line)?;
-    if !key.eq_ignore_ascii_case("memory") {
-        return None;
+    key.eq_ignore_ascii_case("memory").then_some(value)
+}
+
+/// Decode the value across its continuation lines, as WSL reads it.
+fn parse_value(first: &str, rest: &[&str], ends_with_newline: bool) -> Option<String> {
+    let mut value = first.trim_start_matches([' ', '\t']).to_owned();
+    for line in rest {
+        value.push('\n');
+        value.push_str(line);
     }
+
     let mut out = String::new();
     let mut quoted = false;
-    for c in value.chars() {
+    let mut trimmed_len = 0;
+    let mut chars = value.chars();
+    while let Some(c) = chars.next() {
         match c {
             '"' => quoted = !quoted,
             '#' if !quoted => break,
+            '\\' => match chars.next() {
+                Some('\n') => {}
+                // lines() omits the final line break, even after a backslash.
+                None if ends_with_newline => {}
+                Some(escaped @ ('\\' | '"')) => out.push(escaped),
+                Some('b') => out.push('\x08'),
+                Some('n') => out.push('\n'),
+                Some('t') => out.push('\t'),
+                _ => return None,
+            },
             c => out.push(c),
         }
+        // A closing quote keeps any spaces inside it.
+        if !matches!(c, ' ' | '\t') {
+            trimmed_len = out.len();
+        }
     }
-    Some(if value.contains('"') { out } else { out.trim().to_string() })
+    out.truncate(trimmed_len);
+    (!quoted).then_some(out)
 }
 
 /// The limit a `.wslconfig` sets, as written. With several, WSL takes the
@@ -198,9 +246,11 @@ fn limit_in(text: &str) -> Option<String> {
     let mut inside = false;
     for entry in entries(text.trim_start_matches(MARK)) {
         if let Some(name) = section(entry[0]) {
-            inside = name == "wsl2";
+            inside = name.eq_ignore_ascii_case("wsl2");
         } else if inside {
-            if let Some(value) = memory_value(entry[0]) {
+            if let Some(value) =
+                memory_value(entry[0]).and_then(|value| parse_value(value, &entry[1..], text.ends_with('\n')))
+            {
                 return Some(value).filter(|v| !v.is_empty());
             }
         }
@@ -230,7 +280,7 @@ fn with_limit(text: &str, limit: Option<&str>) -> String {
     for entry in entries(text) {
         let first = entry[0].trim_start_matches(MARK);
         if let Some(name) = section(first) {
-            inside = name == "wsl2";
+            inside = name.eq_ignore_ascii_case("wsl2");
             if inside && header.is_none() {
                 header = Some(out.len());
             }
@@ -318,6 +368,21 @@ mod tests {
     }
 
     #[test]
+    fn only_valid_section_headers_are_used_for_memory_limits() {
+        for header in ["[ wsl2]", "[wsl2 ]", "[ wsl2 ]", "[wsl2] extra"] {
+            let before = format!("{header}\nmemory=4GB\n");
+            assert_eq!(limit_in(&before), None, "{header}");
+            assert_eq!(with_limit(&before, None), before, "{header}");
+            let after = with_limit(&before, Some("8GB"));
+            assert_eq!(after, format!("{before}\n[wsl2]\nmemory=8GB\n"), "{header}");
+            assert_eq!(limit_in(&after).as_deref(), Some("8GB"), "{header}");
+        }
+        let before = " \t[WsL2]\t # WSL settings\nmemory=4GB\n";
+        assert_eq!(limit_in(before).as_deref(), Some("4GB"));
+        assert_eq!(with_limit(before, Some("8GB")), before.replace("4GB", "8GB"));
+    }
+
+    #[test]
     fn only_the_wsl2_section_counts_and_comments_do_not() {
         let text = "[other]\nmemory=1GB\n[wsl2]\n# memory=2GB\nmemory=3GB\nmemory=5GB\n";
         assert_eq!(limit_in(text).as_deref(), Some("3GB"), "WSL takes the first one");
@@ -375,6 +440,19 @@ mod tests {
     }
 
     #[test]
+    fn the_memory_limit_is_read_across_continuations() {
+        for (text, expected) in [
+            ("[wsl2]\nmemory=4\\\nGB\n", 4),
+            ("[wsl2]\r\nmemory = \"1\\\r\n2G\\\r\nB\" # for Docker\r\n", 12),
+            ("[wsl2]\nmemory=8GB\\\n", 8),
+            ("[wsl2]\nmemory = \"6GB\" # for Docker\n", 6),
+        ] {
+            let limit = limit_in(text);
+            assert_eq!(limit.as_deref().and_then(whole_gb), Some(expected), "{text:?}");
+        }
+    }
+
+    #[test]
     fn utf16_as_windows_writes_it_is_read_and_kept() {
         let text = "[wsl2]\r\nmemory=4GB\r\n";
         let bytes = encode(text, Encoding::Utf16);
@@ -399,8 +477,12 @@ mod tests {
 
         // No file yet.
         assert_eq!(memory().unwrap().limit, None);
+        let other_save = file.with_extension("wslconfig.pier-new");
+        std::fs::write(&other_save, b"another save's temporary file").unwrap();
         assert_eq!(set_memory(Some(1)).unwrap().limit_gb, Some(1));
         assert_eq!(std::fs::read(&file).unwrap(), b"[wsl2]\nmemory=1GB\n");
+        assert_eq!(std::fs::read(&other_save).unwrap(), b"another save's temporary file");
+        std::fs::remove_file(other_save).unwrap();
 
         // UTF-16, as `>` in Windows PowerShell writes it, with a value that
         // continues on a line that looks like a limit.

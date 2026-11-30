@@ -90,7 +90,7 @@ struct Installing;
 
 impl Installing {
     fn begin() -> Option<Self> {
-        (!INSTALLING.swap(true, Ordering::SeqCst)).then_some(Self)
+        (!INSTALLING.swap(true, Ordering::SeqCst)).then(|| Self)
     }
 }
 
@@ -134,9 +134,9 @@ mod tests {
 
     #[test]
     fn only_one_install_runs_at_a_time() {
-        let first = Installing::begin();
-        assert!(first.is_some());
+        let first = Installing::begin().expect("the first request acquires the guard");
         assert!(Installing::begin().is_none(), "a second one while the first runs");
+        assert!(Installing::begin().is_none(), "a third one while the first still runs");
         drop(first);
         assert!(Installing::begin().is_some(), "after the first has failed");
     }
