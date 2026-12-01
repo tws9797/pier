@@ -268,6 +268,9 @@ export function followLogs(onText: (t: string) => void) {
     "[info] worker 12 accepted connection",
     '172.18.0.1 - - "POST /api/v2/orders HTTP/1.1" 201 418',
     "\x1b[33m[warn]\x1b[0m slow query (212 ms): SELECT * FROM products WHERE sku = ?",
+    "\x1b[32m[info]\x1b[0m \x1b[2m12:04:31\x1b[0m cache \x1b[1mwarmed\x1b[0m in \x1b[36m48 ms\x1b[0m",
+    "\x1b[1;31m[error]\x1b[0m upstream \x1b[4mpayments:8080\x1b[0m refused the connection \x1b[90m(attempt 2 of 5)\x1b[0m",
+    "\x1b[38;5;208mGET\x1b[0m /api/v2/orders/918 \x1b[97;44m 200 \x1b[0m \x1b[35m12 ms\x1b[0m",
   ];
   onText(Array.from({ length: 30 }, (_, i) => lines[i % lines.length]).join("\n") + "\n");
   const t = setInterval(() => onText(lines[Math.floor(Math.random() * lines.length)] + "\n"), 1200);

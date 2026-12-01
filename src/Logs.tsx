@@ -1,10 +1,9 @@
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { memo, useEffect, useRef, useState, type PointerEvent } from "react";
+import { ansiReader, append, type Block } from "./ansi";
 import * as api from "./api";
 import { Inspect } from "./Inspect";
 import { IconButton } from "./ui";
 
-// Colour codes are dropped rather than rendered, for now.
-const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
 const MAX_CHARS = 400_000;
 
 /** Keeps the last MAX_CHARS, cutting at a line start when there is one in range. */
@@ -14,6 +13,15 @@ export function clip(text: string) {
   // A single line longer than the limit has no newline to cut at; cut hard instead.
   return text.slice(lineStart === -1 ? text.length - MAX_CHARS : lineStart + 1);
 }
+
+/** Drawn again only when the block itself changes, which only the last one does. */
+const LogBlock = memo(function LogBlock({ block }: { block: Block }) {
+  return (
+    <div>
+      {block.runs.map((run, i) => (run.style ? <span key={i} style={run.style}>{run.text}</span> : run.text))}
+    </div>
+  );
+});
 
 export type LogsDock = "bottom" | "right";
 /** Where the log pane sits and how big it is in each position (px). Remembered between runs. */
@@ -57,7 +65,8 @@ export function Logs(props: {
   };
   // What the pane shows. The log stream is only held while its tab is.
   const [tab, setTab] = useState<"logs" | "inspect">("logs");
-  const [text, setText] = useState("");
+  // The log, in blocks of lines made of runs in one colour each (see ansi.ts).
+  const [blocks, setBlocks] = useState<Block[]>([]);
   const [error, setError] = useState<string | null>(null);
   const box = useRef<HTMLPreElement>(null);
   const stick = useRef(true);
@@ -84,22 +93,23 @@ export function Logs(props: {
     // Batches received but not yet confirmed. Each is confirmed when it has
     // been painted, which is what lets the backend send the next one.
     let confirm: (() => void)[] = [];
+    const read = ansiReader();
     const paint = () => {
       frame = 0;
-      const add = incoming;
+      const add = read(incoming);
       incoming = "";
-      setText((t) => clip(t + add));
+      setBlocks((blocks) => append(blocks, add, MAX_CHARS));
       const painted = confirm;
       confirm = [];
       painted.forEach((done) => done());
     };
-    setText("");
+    setBlocks([]);
     setError(null);
     api
       .followLogs(distro, id, (chunk, done) => {
         if (cancelled) return;
         confirm.push(done);
-        incoming = clip(incoming + chunk.replace(ANSI, ""));
+        incoming = clip(incoming + chunk);
         frame ||= requestAnimationFrame(paint);
       })
       .then((s) => (cancelled ? s() : (stop = s)))
@@ -115,7 +125,7 @@ export function Logs(props: {
   useEffect(() => {
     const el = box.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [text]);
+  }, [blocks]);
 
   return (
     <div
@@ -142,7 +152,7 @@ export function Logs(props: {
         </span>
         <span className="spacer" />
         {tab === "logs" && (
-          <button className="btn small" onClick={() => setText("")}>
+          <button className="btn small" onClick={() => setBlocks([])}>
             Clear
           </button>
         )}
@@ -163,7 +173,8 @@ export function Logs(props: {
           stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
         }}
       >
-        {error ?? (text || "No output yet.")}
+        {error ??
+          (blocks.length === 0 ? "No output yet." : blocks.map((block) => <LogBlock key={block.at} block={block} />))}
       </pre>
     </div>
   );

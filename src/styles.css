@@ -10,6 +10,25 @@
   --green: #5fb37c;
   --amber: #d9a441;
   --red: #e5686b;
+  /* The 16 colours a program can name in its log output: 0-7 black, red,
+     green, yellow, blue, magenta, cyan, white; 8-15 the bright ones. "Black"
+     and "white" are greys that can be read on the log pane in this scheme. */
+  --ansi-0: #6b6b6b;
+  --ansi-1: #e5686b;
+  --ansi-2: #5fb37c;
+  --ansi-3: #d9a441;
+  --ansi-4: #6ea8fe;
+  --ansi-5: #c58af9;
+  --ansi-6: #4fc1c9;
+  --ansi-7: #c8c8c8;
+  --ansi-8: #8f8f8f;
+  --ansi-9: #ff8a8c;
+  --ansi-10: #7fd39b;
+  --ansi-11: #f0c060;
+  --ansi-12: #8fbcff;
+  --ansi-13: #d7a8ff;
+  --ansi-14: #73d9e0;
+  --ansi-15: #f2f2f2;
   --mono: "Cascadia Code", "Cascadia Mono", Consolas, ui-monospace, monospace;
   --bar: 48px; /* height of the top strip that replaces the title bar */
   --controls: 0px; /* width of the window buttons, set on .app.desktop */
@@ -29,6 +48,22 @@
     --green: #2f9e58;
     --amber: #b9821a;
     --red: #cf4a4d;
+    --ansi-0: #2e2e2e;
+    --ansi-1: #c33b3e;
+    --ansi-2: #23803f;
+    --ansi-3: #946200;
+    --ansi-4: #1f5fc4;
+    --ansi-5: #8a3fc0;
+    --ansi-6: #0d7c85;
+    --ansi-7: #6f6f6f;
+    --ansi-8: #8a8a8a;
+    --ansi-9: #cf4a4d;
+    --ansi-10: #2f9e58;
+    --ansi-11: #a8760f;
+    --ansi-12: #3b78d8;
+    --ansi-13: #9a55d0;
+    --ansi-14: #1a8f99;
+    --ansi-15: #4a4a4a;
     color-scheme: light;
   }
 }
