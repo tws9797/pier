@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import * as api from "./api";
 import type { Container } from "./api";
 import { DEFAULT_LOGS_LAYOUT, Logs } from "./Logs";
@@ -103,6 +103,46 @@ export function Containers(props: { distro: string; containers: Container[]; run
   };
 
   const selectedContainer = containers.find((c) => c.Id === selected);
+
+  // The keyboard. Tab stops at one row, the arrow keys go from row to row,
+  // Enter opens and closes the row's logs. Ctrl+F goes to the search in the
+  // logs when they are open, and to the filter otherwise or when pressed
+  // again. Esc closes the logs.
+  const filterBox = useRef<HTMLInputElement>(null);
+  const findBox = useRef<HTMLInputElement>(null);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const order = groups.flatMap(([, items]) => items.map((c) => c.Id));
+  const tabStop = [cursor, selected].find((id) => id && order.includes(id)) ?? order[0];
+  const rowKey = (e: KeyboardEvent<HTMLDivElement>, id: string) => {
+    if (e.target !== e.currentTarget) return; // a button inside the row
+    const rows = [...(e.currentTarget.closest(".scroll")?.querySelectorAll<HTMLElement>(".row") ?? [])];
+    const at = rows.indexOf(e.currentTarget);
+    const to =
+      e.key === "ArrowDown" ? at + 1 : e.key === "ArrowUp" ? at - 1 : e.key === "Home" ? 0 : e.key === "End" ? rows.length - 1 : null;
+    if (to !== null) {
+      e.preventDefault();
+      rows[Math.max(0, Math.min(to, rows.length - 1))]?.focus();
+    } else if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      setSelected(selected === id ? null : id);
+    }
+  };
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        const box = findBox.current && document.activeElement !== findBox.current ? findBox.current : filterBox.current;
+        box?.focus();
+        box?.select();
+      } else if (e.key === "Escape" && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement)) {
+        setSelected(null);
+        // Focus was in the pane that is now gone: back to the list.
+        if (!document.activeElement?.closest(".row")) document.querySelector<HTMLElement>(".split > .scroll .row[tabindex='0']")?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   const usage = useUsage(
     distro,
     useMemo(() => containers.filter((c) => c.State === "running").map((c) => c.Id).sort(), [containers]),
@@ -114,9 +154,21 @@ export function Containers(props: { distro: string; containers: Container[]; run
           <h1>Containers</h1>
           <input
             className="search"
+            ref={filterBox}
             placeholder="Filter by name or image"
+            title="Ctrl+F. Down arrow for the list."
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              const first = () => document.querySelector<HTMLElement>(".split > .scroll .row[tabindex='0']");
+              if (e.key === "Escape") {
+                if (query) setQuery("");
+                else first()?.focus();
+              } else if (e.key === "ArrowDown") {
+                e.preventDefault();
+                first()?.focus();
+              }
+            }}
           />
       </header>
 
@@ -162,6 +214,10 @@ export function Containers(props: { distro: string; containers: Container[]; run
                     <div
                       key={c.Id}
                       className={"row" + (selected === c.Id ? " selected" : "")}
+                      tabIndex={c.Id === tabStop ? 0 : -1}
+                      aria-expanded={selected === c.Id}
+                      onFocus={() => setCursor(c.Id)}
+                      onKeyDown={(e) => rowKey(e, c.Id)}
                       onClick={() => setSelected(selected === c.Id ? null : c.Id)}
                     >
                       <span className={"dot " + (waiting ? "pending" : up ? "on" : "off")} />
@@ -244,6 +300,7 @@ export function Containers(props: { distro: string; containers: Container[]; run
             title={name(selectedContainer)}
             layout={logsLayout}
             onLayout={setLogsLayout}
+            findBox={findBox}
             onClose={() => setSelected(null)}
           />
         )}

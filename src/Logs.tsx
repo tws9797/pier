@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type PointerEvent } from "react";
+import { memo, useEffect, useRef, useState, type PointerEvent, type RefObject } from "react";
 import { ansiReader, append, type Block } from "./ansi";
 import * as api from "./api";
 import { Inspect } from "./Inspect";
@@ -23,6 +23,61 @@ const LogBlock = memo(function LogBlock({ block }: { block: Block }) {
   );
 });
 
+/** The text a search is run on: lower case, unless that would move the places of its letters. */
+function searchable(text: string) {
+  const lower = text.toLowerCase();
+  return lower.length === text.length ? lower : text;
+}
+
+/** How often `query` is in `text`, both as `searchable` gives them. */
+function countIn(text: string, query: string) {
+  let n = 0;
+  for (let hit = text.indexOf(query); hit !== -1; hit = text.indexOf(query, hit + query.length)) n++;
+  return n;
+}
+
+/**
+ * Where `query` is in an element's text, as ranges to mark. A match may run
+ * across runs of different colours, so the text is searched as a whole and
+ * the places are then looked up among its text nodes.
+ */
+function rangesIn(el: Element, query: string): StaticRange[] {
+  const text = searchable(el.textContent ?? "");
+  const out: StaticRange[] = [];
+  const nodes = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let node = nodes.nextNode() as Text | null;
+  let nodeAt = 0;
+  for (let hit = text.indexOf(query); hit !== -1 && node; hit = text.indexOf(query, hit + query.length)) {
+    while (node && nodeAt + node.length <= hit) {
+      nodeAt += node.length;
+      node = nodes.nextNode() as Text | null;
+    }
+    if (!node) break;
+    const startContainer = node;
+    const startOffset = hit - nodeAt;
+    const end = hit + query.length;
+    while (node && nodeAt + node.length < end) {
+      nodeAt += node.length;
+      node = nodes.nextNode() as Text | null;
+    }
+    if (!node) break;
+    out.push(new StaticRange({ startContainer, startOffset, endContainer: node, endOffset: end - nodeAt }));
+  }
+  return out;
+}
+
+/** The marks are drawn by the browser over the text (styles.css), so searching changes no element. */
+const MARK = "pier-find";
+const MARK_CURRENT = "pier-find-current";
+const canMark = typeof CSS !== "undefined" && "highlights" in CSS;
+
+/** What a search knows of one block: how much text it had when it was looked at, and the matches in it. */
+interface Searched {
+  chars: number;
+  count: number;
+  /** Only while the block is on screen or next to it. */
+  ranges?: StaticRange[];
+}
 export type LogsDock = "bottom" | "right";
 /** Where the log pane sits and how big it is in each position (px). Remembered between runs. */
 export interface LogsLayout {
@@ -40,8 +95,10 @@ export function Logs(props: {
   layout: LogsLayout;
   onLayout: (layout: LogsLayout) => void;
   onClose: () => void;
+  /** The search box, while there is one: Ctrl+F goes to it. */
+  findBox: RefObject<HTMLInputElement | null>;
 }) {
-  const { distro, id, title, layout, onLayout, onClose } = props;
+  const { distro, id, title, layout, onLayout, onClose, findBox } = props;
   const { dock } = layout;
   const root = useRef<HTMLDivElement>(null);
 
@@ -127,6 +184,159 @@ export function Logs(props: {
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   }, [blocks]);
 
+  // Searching the log. Matches are counted in all of it and marked where it
+  // is on screen. One of them is the current one, which Enter moves towards
+  // older output and Shift+Enter towards newer; while the view follows the
+  // end of the log, it is always the newest.
+  //
+  // Marked only near the screen, because the browser looks at every mark
+  // again whenever the text changes: with all 6,000 matches of a full log
+  // marked, a frame took 72 ms while output arrived.
+  //
+  // This comes after the effect above on purpose: with new output, the view
+  // is first moved to the end and only then asked what is in it.
+  const [find, setFind] = useState("");
+  const [found, setFound] = useState({ count: 0, at: -1 });
+  const search = useRef({ query: "", blocks: new Map<number, Searched>() });
+  /** The current match: the block it is in (by its place in the log) and which one in that block. */
+  const current = useRef<{ block: number; i: number } | null>(null);
+  const marks = useRef<Highlight | null>(null);
+  const shown = useRef(blocks);
+  shown.current = blocks;
+
+  /** Marks the matches in the blocks that can be seen, and takes the marks off the others. */
+  const mark = () => {
+    const el = box.current;
+    if (!canMark || !el) return;
+    const { query, blocks: known } = search.current;
+    const set = (marks.current ??= new Highlight());
+    const view = el.getBoundingClientRect();
+    let one: StaticRange | undefined;
+    shown.current.forEach((block, i) => {
+      const entry = known.get(block.at);
+      const drawn = el.children[i];
+      if (!entry || !drawn) return;
+      const at = drawn.getBoundingClientRect();
+      const near = entry.count > 0 && at.bottom > view.top - view.height && at.top < view.bottom + view.height;
+      if (entry.ranges && (!near || entry.ranges[0]?.startContainer.isConnected === false)) {
+        entry.ranges.forEach((range) => set.delete(range));
+        entry.ranges = undefined;
+      }
+      if (near && !entry.ranges) {
+        entry.ranges = rangesIn(drawn, query);
+        entry.ranges.forEach((range) => set.add(range));
+      }
+      if (current.current?.block === block.at) one = entry.ranges?.[current.current.i];
+    });
+    if (set.size > 0) CSS.highlights.set(MARK, set);
+    else CSS.highlights.delete(MARK);
+    if (one) CSS.highlights.set(MARK_CURRENT, new Highlight(one));
+    else CSS.highlights.delete(MARK_CURRENT);
+  };
+
+  /** Brings the current match into view, if it is not. */
+  const reveal = () => {
+    const el = box.current;
+    const now = current.current;
+    const drawn = el?.children[shown.current.findIndex((block) => block.at === now?.block)];
+    const range = drawn && now && rangesIn(drawn, search.current.query)[now.i];
+    if (!el || !range) return;
+    const live = new Range();
+    live.setStart(range.startContainer, range.startOffset);
+    live.setEnd(range.endContainer, range.endOffset);
+    const at = live.getBoundingClientRect();
+    const view = el.getBoundingClientRect();
+    if (at.top < view.top || at.bottom > view.bottom) el.scrollTop += at.top - view.top - el.clientHeight / 2;
+  };
+
+  /** Where the current match is among all of them, counted from the oldest. */
+  const place = () => {
+    let before = 0;
+    for (const block of shown.current) {
+      if (block.at === current.current?.block) return before + current.current.i;
+      before += search.current.blocks.get(block.at)?.count ?? 0;
+    }
+    return -1;
+  };
+
+  useEffect(() => {
+    if (!canMark) return;
+    const el = box.current;
+    const query = searchable(find);
+    const typed = search.current.query !== query;
+    const before = typed ? new Map<number, Searched>() : search.current.blocks;
+    if (typed) {
+      marks.current?.clear();
+      current.current = null;
+    }
+    const now = new Map<number, Searched>();
+    let count = 0;
+    let newest: { block: number; i: number } | null = null;
+    if (el && query && tab === "logs" && !error) {
+      blocks.forEach((block, i) => {
+        const drawn = el.children[i];
+        if (!drawn) return;
+        let entry = before.get(block.at);
+        if (!entry || entry.chars !== block.chars) {
+          entry?.ranges?.forEach((range) => marks.current?.delete(range));
+          entry = { chars: block.chars, count: countIn(searchable(drawn.textContent ?? ""), query) };
+        }
+        now.set(block.at, entry);
+        count += entry.count;
+        if (entry.count > 0) newest = { block: block.at, i: entry.count - 1 };
+      });
+    }
+    // Blocks that have left the log, or all of them when there is nothing to search.
+    for (const [at, entry] of before) if (now.get(at) !== entry) entry.ranges?.forEach((range) => marks.current?.delete(range));
+    search.current = { query, blocks: now };
+
+    const was = current.current;
+    const still = was && (now.get(was.block)?.count ?? 0) > was.i;
+    if (!still || stick.current) current.current = newest;
+    mark();
+    if (typed && !stick.current) reveal();
+    const at = place();
+    setFound((was) => (was.count === count && was.at === at ? was : { count, at }));
+  }, [find, blocks, tab, error]);
+
+  useEffect(
+    () => () => {
+      if (!canMark) return;
+      CSS.highlights.delete(MARK);
+      CSS.highlights.delete(MARK_CURRENT);
+    },
+    [],
+  );
+
+  const step = (by: number) => {
+    if (found.count === 0) return;
+    // To the match `by` places on, going round at the ends.
+    let at = (place() + by + found.count) % found.count;
+    for (const block of blocks) {
+      const count = search.current.blocks.get(block.at)?.count ?? 0;
+      if (at < count) {
+        current.current = { block: block.at, i: at };
+        break;
+      }
+      at -= count;
+    }
+    // Going from match to match is reading: the view no longer follows the end.
+    stick.current = false;
+    reveal();
+    mark();
+    setFound({ count: found.count, at: place() });
+  };
+
+  // Scrolling brings other blocks near the screen: mark those, once a frame at most.
+  const marking = useRef(0);
+  const markSoon = () => {
+    if (!find || marking.current) return;
+    marking.current = requestAnimationFrame(() => {
+      marking.current = 0;
+      mark();
+    });
+  };
+  useEffect(() => () => cancelAnimationFrame(marking.current), []);
   return (
     <div
       ref={root}
@@ -151,6 +361,31 @@ export function Logs(props: {
           ))}
         </span>
         <span className="spacer" />
+        {tab === "logs" && canMark && (
+          <span className="logs-find">
+            <input
+              ref={findBox}
+              placeholder="Find in logs"
+              title="Ctrl+F. Enter for the match before, Shift+Enter for the one after."
+              aria-label="Find in logs"
+              spellCheck={false}
+              value={find}
+              onChange={(e) => setFind(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") step(e.shiftKey ? 1 : -1);
+                else if (e.key === "Escape") {
+                  // First the search goes, then the box is left; the pane stays.
+                  e.stopPropagation();
+                  if (find) setFind("");
+                  else box.current?.focus();
+                }
+              }}
+            />
+            <span className="logs-found" aria-live="polite">
+              {!find ? "" : found.count === 0 ? "No match" : `${found.at + 1}/${found.count}`}
+            </span>
+          </span>
+        )}
         {tab === "logs" && (
           <button className="btn small" onClick={() => setBlocks([])}>
             Clear
@@ -168,9 +403,11 @@ export function Logs(props: {
         ref={box}
         hidden={tab !== "logs"}
         className="logs-body"
+        tabIndex={-1}
         onScroll={(e) => {
           const el = e.currentTarget;
           stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+          markSoon();
         }}
       >
         {error ??
