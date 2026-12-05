@@ -1,5 +1,6 @@
-import { memo, useEffect, useRef, useState, type PointerEvent, type RefObject } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type PointerEvent, type RefObject } from "react";
 import { ansiReader, append, type Block } from "./ansi";
+import { logMatcher, rangesFor, searchable } from "./logSearch";
 import * as api from "./api";
 import { Inspect } from "./Inspect";
 import { IconButton } from "./ui";
@@ -23,49 +24,6 @@ const LogBlock = memo(function LogBlock({ block }: { block: Block }) {
   );
 });
 
-/** The text a search is run on: lower case, unless that would move the places of its letters. */
-function searchable(text: string) {
-  const lower = text.toLowerCase();
-  return lower.length === text.length ? lower : text;
-}
-
-/** How often `query` is in `text`, both as `searchable` gives them. */
-function countIn(text: string, query: string) {
-  let n = 0;
-  for (let hit = text.indexOf(query); hit !== -1; hit = text.indexOf(query, hit + query.length)) n++;
-  return n;
-}
-
-/**
- * Where `query` is in an element's text, as ranges to mark. A match may run
- * across runs of different colours, so the text is searched as a whole and
- * the places are then looked up among its text nodes.
- */
-function rangesIn(el: Element, query: string): StaticRange[] {
-  const text = searchable(el.textContent ?? "");
-  const out: StaticRange[] = [];
-  const nodes = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-  let node = nodes.nextNode() as Text | null;
-  let nodeAt = 0;
-  for (let hit = text.indexOf(query); hit !== -1 && node; hit = text.indexOf(query, hit + query.length)) {
-    while (node && nodeAt + node.length <= hit) {
-      nodeAt += node.length;
-      node = nodes.nextNode() as Text | null;
-    }
-    if (!node) break;
-    const startContainer = node;
-    const startOffset = hit - nodeAt;
-    const end = hit + query.length;
-    while (node && nodeAt + node.length < end) {
-      nodeAt += node.length;
-      node = nodes.nextNode() as Text | null;
-    }
-    if (!node) break;
-    out.push(new StaticRange({ startContainer, startOffset, endContainer: node, endOffset: end - nodeAt }));
-  }
-  return out;
-}
-
 /** The marks are drawn by the browser over the text (styles.css), so searching changes no element. */
 const MARK = "pier-find";
 const MARK_CURRENT = "pier-find-current";
@@ -73,8 +31,10 @@ const canMark = typeof CSS !== "undefined" && "highlights" in CSS;
 
 /** What a search knows of one block: how much text it had when it was looked at, and the matches in it. */
 interface Searched {
-  chars: number;
-  count: number;
+  block: Block;
+  prefixIn: number;
+  prefix: number;
+  hits: number[];
   /** Only while the block is on screen or next to it. */
   ranges?: StaticRange[];
 }
@@ -197,6 +157,8 @@ export function Logs(props: {
   // is first moved to the end and only then asked what is in it.
   const [find, setFind] = useState("");
   const [found, setFound] = useState({ count: 0, at: -1 });
+  const query = searchable(find);
+  const match = useMemo(() => logMatcher(query), [query]);
   const search = useRef({ query: "", blocks: new Map<number, Searched>() });
   /** The current match: the block it is in (by its place in the log) and which one in that block. */
   const current = useRef<{ block: number; i: number } | null>(null);
@@ -216,14 +178,20 @@ export function Logs(props: {
       const entry = known.get(block.at);
       const drawn = el.children[i];
       if (!entry || !drawn) return;
+      if (!entry.hits.length) return;
       const at = drawn.getBoundingClientRect();
-      const near = entry.count > 0 && at.bottom > view.top - view.height && at.top < view.bottom + view.height;
+      // A spanning match can begin on screen even when its final block is below it.
+      const firstHit = entry.hits[0];
+      const start = firstHit < block.at
+        ? el.children[shown.current.findIndex((b) => b.at + b.chars > firstHit)].getBoundingClientRect()
+        : at;
+      const near = at.bottom > view.top - view.height && start.top < view.bottom + view.height;
       if (entry.ranges && (!near || entry.ranges[0]?.startContainer.isConnected === false)) {
         entry.ranges.forEach((range) => set.delete(range));
         entry.ranges = undefined;
       }
       if (near && !entry.ranges) {
-        entry.ranges = rangesIn(drawn, query);
+        entry.ranges = rangesFor(el, shown.current, entry.hits, query.length);
         entry.ranges.forEach((range) => set.add(range));
       }
       if (current.current?.block === block.at) one = entry.ranges?.[current.current.i];
@@ -238,9 +206,11 @@ export function Logs(props: {
   const reveal = () => {
     const el = box.current;
     const now = current.current;
-    const drawn = el?.children[shown.current.findIndex((block) => block.at === now?.block)];
-    const range = drawn && now && rangesIn(drawn, search.current.query)[now.i];
-    if (!el || !range) return;
+    if (!el || !now) return;
+    const hit = search.current.blocks.get(now.block)?.hits[now.i];
+    if (hit === undefined) return;
+    const [range] = rangesFor(el, shown.current, [hit], search.current.query.length);
+    if (!range) return;
     const live = new Range();
     live.setStart(range.startContainer, range.startOffset);
     live.setEnd(range.endContainer, range.endOffset);
@@ -254,7 +224,7 @@ export function Logs(props: {
     let before = 0;
     for (const block of shown.current) {
       if (block.at === current.current?.block) return before + current.current.i;
-      before += search.current.blocks.get(block.at)?.count ?? 0;
+      before += search.current.blocks.get(block.at)?.hits.length ?? 0;
     }
     return -1;
   };
@@ -262,7 +232,6 @@ export function Logs(props: {
   useEffect(() => {
     if (!canMark) return;
     const el = box.current;
-    const query = searchable(find);
     const typed = search.current.query !== query;
     const before = typed ? new Map<number, Searched>() : search.current.blocks;
     if (typed) {
@@ -273,31 +242,37 @@ export function Logs(props: {
     let count = 0;
     let newest: { block: number; i: number } | null = null;
     if (el && query && tab === "logs" && !error) {
-      blocks.forEach((block, i) => {
-        const drawn = el.children[i];
-        if (!drawn) return;
+      let prefix = 0;
+      for (const block of blocks) {
         let entry = before.get(block.at);
-        if (!entry || entry.chars !== block.chars) {
-          entry?.ranges?.forEach((range) => marks.current?.delete(range));
-          entry = { chars: block.chars, count: countIn(searchable(drawn.textContent ?? ""), query) };
+        if (entry?.block !== block || entry.prefixIn !== prefix) {
+          entry = { block, prefixIn: prefix, ...match(block, prefix) };
         }
         now.set(block.at, entry);
-        count += entry.count;
-        if (entry.count > 0) newest = { block: block.at, i: entry.count - 1 };
-      });
+        prefix = entry.prefix;
+        count += entry.hits.length;
+        if (entry.hits.length) newest = { block: block.at, i: entry.hits.length - 1 };
+      }
     }
     // Blocks that have left the log, or all of them when there is nothing to search.
     for (const [at, entry] of before) if (now.get(at) !== entry) entry.ranges?.forEach((range) => marks.current?.delete(range));
     search.current = { query, blocks: now };
 
     const was = current.current;
-    const still = was && (now.get(was.block)?.count ?? 0) > was.i;
-    if (!still || stick.current) current.current = newest;
+    if (was && !stick.current) {
+      // Eviction can remove a spanning match ahead of the selection in the same block.
+      const hit = before.get(was.block)?.hits[was.i];
+      const entry = now.get(was.block);
+      if (entry !== before.get(was.block)) {
+        const i = hit === undefined ? -1 : entry?.hits.indexOf(hit) ?? -1;
+        current.current = i < 0 ? newest : { block: was.block, i };
+      }
+    } else current.current = newest;
     mark();
     if (typed && !stick.current) reveal();
     const at = place();
     setFound((was) => (was.count === count && was.at === at ? was : { count, at }));
-  }, [find, blocks, tab, error]);
+  }, [query, match, blocks, tab, error]);
 
   useEffect(
     () => () => {
@@ -313,7 +288,7 @@ export function Logs(props: {
     // To the match `by` places on, going round at the ends.
     let at = (place() + by + found.count) % found.count;
     for (const block of blocks) {
-      const count = search.current.blocks.get(block.at)?.count ?? 0;
+      const count = search.current.blocks.get(block.at)?.hits.length ?? 0;
       if (at < count) {
         current.current = { block: block.at, i: at };
         break;

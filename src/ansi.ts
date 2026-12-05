@@ -21,9 +21,8 @@ interface State {
   inverse?: boolean;
 }
 
-const CSI = /\x1b\[([0-9;:?<=>]*)[ -/]*([@-~])/g;
-/** A sequence the text ends in the middle of: the rest is in the next chunk. */
-const PARTIAL = /\x1b(\[[0-9;:?<=>]*[ -/]*)?$/;
+// Includes ESC and the opening bracket. Longer control sequences are skipped.
+const MAX_CSI_CHARS = 256;
 
 /** The 16 named colours come from styles.css, which has them for light and dark. */
 const named = (n: number) => `var(--ansi-${n})`;
@@ -103,20 +102,57 @@ function look(s: State): Pick<Run, "key" | "style"> {
 export function ansiReader() {
   let state: State = {};
   let held = "";
+  let discarding = false;
   return (chunk: string): Run[] => {
-    let text = held + chunk;
-    held = text.match(PARTIAL)?.[0] ?? "";
-    if (held) text = text.slice(0, -held.length);
     const runs: Run[] = [];
     const say = (part: string) => part && runs.push({ text: part, ...look(state) });
-    let from = 0;
-    for (const m of text.matchAll(CSI)) {
-      say(text.slice(from, m.index));
-      from = m.index + m[0].length;
-      // Only "m" sets the look, and only with plain numbers.
-      if (m[2] === "m" && /^[0-9;]*$/.test(m[1])) state = apply(state, m[1].split(";").map(Number));
+    let i = 0;
+    while (i < chunk.length) {
+      if (!held && !discarding) {
+        const esc = chunk.indexOf("\x1b", i);
+        if (esc === -1) {
+          say(chunk.slice(i));
+          break;
+        }
+        say(chunk.slice(i, esc));
+        held = "\x1b";
+        i = esc + 1;
+        continue;
+      }
+      const code = chunk.charCodeAt(i);
+      if (held === "\x1b") {
+        if (chunk[i] === "[") {
+          held = "\x1b[";
+          i++;
+        } else {
+          say(held);
+          held = "";
+        }
+        continue;
+      }
+      if (code >= 0x20 && code <= 0x3f) {
+        if (!discarding) {
+          if (held.length < MAX_CSI_CHARS) held += String.fromCharCode(code);
+          else {
+            held = "";
+            discarding = true;
+          }
+        }
+        i++;
+        continue;
+      }
+      if (code >= 0x40 && code <= 0x7e) {
+        if (!discarding && chunk[i] === "m" && /^\x1b\[[0-9;]*$/.test(held)) {
+          state = apply(state, held.slice(2).split(";").map(Number));
+        }
+        i++;
+      } else {
+        // A newline or another ESC interrupts the sequence. Reprocess it as text.
+        say(held);
+      }
+      held = "";
+      discarding = false;
     }
-    say(text.slice(from));
     return runs;
   };
 }
