@@ -1221,6 +1221,17 @@ fn show_main(app: &AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // First, so a second launch ends before it sets anything up. Two
+        // copies would each run an engine controller with its own keep-alive
+        // sessions: one going to sleep while the other still holds the distro
+        // up, Stop reaching only one, a second tray icon. The copy already
+        // running opens its window instead, unless the launch was the hidden
+        // one at sign-in.
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if !args.iter().any(|arg| arg == startup::HIDDEN) {
+                show_main(app);
+            }
+        }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {

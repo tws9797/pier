@@ -23,6 +23,7 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
 bytes = "1"
 tauri-plugin-updater = "2"
+tauri-plugin-single-instance = "2"
 tempfile = "3"
 
 [profile.release]
