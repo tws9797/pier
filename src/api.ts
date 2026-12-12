@@ -9,6 +9,7 @@ export interface Status {
   distro: string | null;
   distroRunning: boolean;
   engineRunning: boolean;
+  connections: number;
   /** Pier let go of an idle engine and is bringing it back. */
   sleeping: boolean;
   /** Never let go of an idle engine (the Settings switch). */
@@ -72,14 +73,14 @@ export const setKeepRunning = (keep: boolean) =>
   live ? invoke<void>("set_keep_running", { keep }) : demo.setKeepRunning(keep);
 /** Starts the engine in `distro`: the one on screen when Start was pressed, or nothing. */
 export const startEngine = (distro: string) =>
-  live ? invoke<void>("engine_start", { distro }) : demo.setEngine(true);
+  live ? invoke<void>("engine_start", { distro }) : demo.setEngine(distro, true);
 // Everything below that touches Docker takes the distro it is meant for as
 // its first argument: the one whose rows the user is looking at. The backend
 // refuses the call if another distro has been selected since, so a click on a
 // row can never act on a different distro's container, image or volume.
 
 export const stopEngine = (distro: string, shutdownDistro = false) =>
-  live ? invoke<void>("engine_stop", { distro, shutdownDistro }) : demo.setEngine(false);
+  live ? invoke<void>("engine_stop", { distro, shutdownDistro }) : demo.setEngine(distro, false, shutdownDistro);
 
 export function docker<T = unknown>(distro: string, method: string, path: string, body?: unknown): Promise<T> {
   return live ? invoke<T>("docker_api", { distro, method, path, body }) : (demo.docker(distro, method, path) as Promise<T>);
@@ -157,7 +158,9 @@ export const inspectContainer = (distro: string, id: string) => docker<Inspect>(
 
 export const containerAction = (distro: string, id: string, action: "start" | "stop" | "restart") =>
   docker(distro, "POST", `/containers/${id}/${action}`);
-export const removeContainer = (distro: string, id: string) => docker(distro, "DELETE", `/containers/${id}?force=true`);
+// A container that started since the user confirmed an ordinary delete must survive.
+export const removeContainer = (distro: string, id: string, force: boolean) =>
+  docker(distro, "DELETE", `/containers/${id}${force ? "?force=true" : ""}`);
 export const removeImage = (distro: string, id: string) => docker(distro, "DELETE", `/images/${encodeURIComponent(id)}`);
 export const removeVolume = (distro: string, name: string) =>
   docker(distro, "DELETE", `/volumes/${encodeURIComponent(name)}`);

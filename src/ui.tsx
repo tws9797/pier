@@ -88,6 +88,11 @@ export function useSelection(ids: string[]) {
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const anchor = useRef<string | null>(null);
   const selected = new Set(ids.filter((id) => picked.has(id)));
+  // Forget removed volumes even if a new volume later reuses the same name.
+  if (selected.size !== picked.size) setPicked(selected);
+  useEffect(() => {
+    if (anchor.current !== null && !ids.includes(anchor.current)) anchor.current = null;
+  }, [ids]);
 
   /** Ticks or unticks one row; with `range`, every row from the last one touched to this one. */
   const toggle = (id: string, range = false) => {
@@ -97,7 +102,7 @@ export function useSelection(ids: string[]) {
     const to = ids.indexOf(id);
     const span = range && from >= 0 ? ids.slice(Math.min(from, to), Math.max(from, to) + 1) : [id];
     for (const each of span) on ? next.add(each) : next.delete(each);
-    anchor.current = id;
+    anchor.current = next.size ? id : null;
     setPicked(next);
   };
   const all = ids.length > 0 && selected.size === ids.length;
@@ -106,8 +111,14 @@ export function useSelection(ids: string[]) {
     all,
     some: selected.size > 0 && !all,
     toggle,
-    toggleAll: () => setPicked(all ? new Set() : new Set(ids)),
-    clear: () => setPicked(new Set()),
+    toggleAll: () => {
+      anchor.current = null;
+      setPicked(all ? new Set() : new Set(ids));
+    },
+    clear: () => {
+      anchor.current = null;
+      setPicked(new Set());
+    },
   };
 }
 
@@ -115,6 +126,7 @@ export function Check(props: {
   checked: boolean;
   /** Some but not all: shown as a dash. */
   partial?: boolean;
+  disabled?: boolean;
   label: string;
   onChange: (shiftKey: boolean) => void;
 }) {
@@ -129,6 +141,7 @@ export function Check(props: {
       className="check"
       aria-label={props.label}
       checked={props.checked}
+      disabled={props.disabled}
       // The click handler does the work: it knows whether Shift was held.
       onChange={() => {}}
       onClick={(e) => {
@@ -203,76 +216,91 @@ export function WindowChrome(props: {
 
 /**
  * A text button for bulk deletes: the first click arms it, the second one
- * within 3 s runs it. While the action runs the button is disabled and shows
- * `busyText`, so it cannot be started twice and its label stays put.
+ * within 3 s runs it. The parent owns the progress indicator across pages.
  */
 export function ConfirmTextButton(props: {
+  /** Identity of the resources the user is being asked to remove. */
+  targets: string[];
   text: string;
   confirmText: string;
-  busyText: string;
   disabled?: boolean;
   onConfirm: () => Promise<unknown>;
 }) {
-  const [phase, setPhase] = useState<"idle" | "armed" | "busy">("idle");
-  // The wording is frozen when armed: the list may refresh underneath it.
-  const [frozen, setFrozen] = useState("");
+  const scope = JSON.stringify(props.targets);
+  const [armedFor, setArmedFor] = useState<string | null>(null);
+  const armed = armedFor === scope && !props.disabled;
   useEffect(() => {
-    if (phase !== "armed") return;
-    const t = setTimeout(() => setPhase("idle"), 3000);
+    if (!armed) {
+      setArmedFor(null);
+      return;
+    }
+    const t = setTimeout(() => setArmedFor(null), 3000);
     return () => clearTimeout(t);
-  }, [phase]);
+  }, [armed]);
 
-  if (phase === "busy") {
-    return (
-      <button className="btn" disabled>
-        <span className="spinner" />
-        {props.busyText}
-      </button>
-    );
-  }
   return (
     <button
-      className={"btn" + (phase === "armed" ? " danger" : "")}
+      className={"btn" + (armed ? " danger" : "")}
       disabled={props.disabled}
+      onBlur={() => setArmedFor(null)}
+      onKeyDown={(e) => e.key === "Escape" && setArmedFor(null)}
       onClick={() => {
-        if (phase === "idle") {
-          setFrozen(props.confirmText);
-          setPhase("armed");
+        if (!armed) {
+          setArmedFor(scope);
           return;
         }
-        setPhase("busy");
-        props.onConfirm().finally(() => setPhase("idle"));
+        setArmedFor(null);
+        void props.onConfirm();
       }}
     >
-      {phase === "armed" ? frozen : props.text}
+      {armed ? props.confirmText : props.text}
     </button>
   );
 }
 
 /** A delete button that asks for a second click instead of a popup. */
-export function ConfirmButton({ label, onConfirm }: { label: string; onConfirm: () => void }) {
+export function ConfirmButton({ label, onConfirm, disabled, confirm = "Confirm" }: {
+  label: string;
+  onConfirm: () => Promise<unknown>;
+  disabled?: boolean;
+  confirm?: string;
+}) {
   const [armed, setArmed] = useState(false);
+  const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (!armed) return;
+    if (disabled) {
+      setArmed(false);
+      return;
+    }
     const t = setTimeout(() => setArmed(false), 2500);
     return () => clearTimeout(t);
-  }, [armed]);
+  }, [armed, disabled]);
 
-  if (armed) {
-    return (
-      <button
-        className="btn small danger"
-        onClick={(e) => {
+  return (
+    <button
+      className={armed ? "btn small danger" : "icon-btn danger"}
+      title={label}
+      aria-label={armed ? `${confirm} · ${label}` : label}
+      disabled={disabled || busy}
+      onBlur={() => setArmed(false)}
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && armed) {
           e.stopPropagation();
           setArmed(false);
-          onConfirm();
-        }}
-      >
-        Confirm
-      </button>
-    );
-  }
-  return <IconButton icon="trash" label={label} danger onClick={() => setArmed(true)} />;
+        }
+      }}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (!armed) return setArmed(true);
+        setArmed(false);
+        setBusy(true);
+        onConfirm().finally(() => setBusy(false));
+      }}
+    >
+      {armed ? confirm : <Icon name="trash" />}
+    </button>
+  );
 }
 
 export function formatBytes(n: number) {

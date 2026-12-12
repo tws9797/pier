@@ -51,6 +51,7 @@ export function Logs(props: {
   /** The distro the container lives in. */
   distro: string;
   id: string;
+  state: string;
   title: string;
   layout: LogsLayout;
   onLayout: (layout: LogsLayout) => void;
@@ -327,7 +328,7 @@ export function Logs(props: {
         onDoubleClick={() => onLayout({ ...layout, [dock]: DEFAULT_LOGS_LAYOUT[dock] })}
       />
       <header className="logs-head">
-        <span className="logs-title">{title}</span>
+        <span className="logs-title" title={title}>{title}</span>
         <span className="tabs" role="tablist">
           {(["logs", "inspect"] as const).map((t) => (
             <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "active" : ""} onClick={() => setTab(t)}>
@@ -373,7 +374,7 @@ export function Logs(props: {
         />
         <IconButton icon="close" label="Close panel" onClick={onClose} />
       </header>
-      {tab === "inspect" && <Inspect distro={distro} id={id} />}
+      {tab === "inspect" && <Inspect distro={distro} id={id} state={props.state} />}
       <pre
         ref={box}
         hidden={tab !== "logs"}

@@ -1,0 +1,110 @@
+# Building Pier for Windows
+
+[Code signing policy](../README.md#code-signing-policy) · [CI runs](https://github.com/tws9797/pier/actions/workflows/ci.yml) · [Release notes for 0.1.12](releases/0.1.12.md)
+
+Use PowerShell 7, Node.js 24, stable Rust for Windows x64 MSVC and Visual
+Studio Build Tools with the C++ desktop workload. Run commands at the
+repository root. Keep release keys outside the checkout.
+
+## Test a change
+
+```powershell
+npm ci
+npm test
+npm run build
+cargo test --lib --locked --manifest-path src-tauri/Cargo.toml
+```
+
+To review the production UI with sample data, run
+`npm run preview -- --host 127.0.0.1`. Test these transitions before packaging.
+
+1. Filter a Compose project to one service, stop the matching services,
+   clear the filter and verify the other rows remain unchanged.
+2. Open **Inspect**. Choose **Stop engine**, cancel with Esc and verify
+   the same details remain open. Repeat with a search in **Logs**.
+3. Pull an image, cancel, retry and navigate away. Check the result on
+   return. Switching distributions must keep the image on the original engine.
+4. Change a selection after arming bulk deletion. The confirmation must
+   reset. A volume attached to a stopped container must survive deletion.
+5. Check an idle stop, a busy stop and a full distribution shutdown.
+   Confirm the distribution name and check the cancel path first.
+
+The preview simulates the engine, Windows CLI settings and updates. For
+the ignored Rust tests, set `PIER_TEST_DISTRO` to a running, disposable WSL
+distribution with `pgrep` and run the following in a separate test process.
+
+```powershell
+cargo test --lib --locked --manifest-path src-tauri/Cargo.toml -- --ignored --test-threads=1
+```
+
+Use a disposable Windows environment for installer, upgrade, tray, shell
+and uninstall tests. Check that closing to the tray and reopening leaves
+one app instance and that the previous Docker context can be restored.
+
+## Build a test installer
+
+Pull requests run the tests. Pushes to `main`, pushes of `v*` tags and
+manual runs of **Actions → CI → Run workflow** also build the Windows x64
+NSIS installer after the tests pass. A tag must match the application
+version. The workflow has read-only repository access and never publishes a
+release. It needs no updater keys or signing service credentials.
+
+Download the **Pier-windows-x64-unsigned-…** artifact from the matching
+commit's run within 14 days. Extract it, then compare the hash of the
+installer with the entry in `SHA256SUMS`. This checks file integrity.
+Check the workflow run and commit separately to establish provenance.
+
+To reproduce the packaging step locally after installing dependencies, run
+
+```powershell
+./scripts/build-candidate.ps1
+Get-Content ./src-tauri/target/candidate/SHA256SUMS
+Get-FileHash ./src-tauri/target/candidate/*.exe -Algorithm SHA256
+```
+
+The candidate directory contains the setup executable, a checksum and the
+MIT license. The test build uses a separate Cargo target path so it cannot
+replace the installer prepared by the local release script. Keep test
+installers out of GitHub Releases.
+
+## Prepare an update locally
+
+1. Confirm the release commit passed CI. Align the versions in
+   `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`,
+   `src-tauri/Cargo.lock` and `src-tauri/tauri.conf.json`.
+2. Use the original updater private key at `%USERPROFILE%\.tauri\pier.key`
+   or specify its file path in `PIER_SIGNING_KEY`. Only the corresponding
+   public key belongs in `tauri.conf.json`. A fork should set its own
+   updater endpoint, keys, app identifier and repository before distribution.
+3. Run `./scripts/release.ps1`. It builds and signs for the Tauri updater
+   locally. Nothing is uploaded. Review the printed SHA-256 and the release
+   URL in `src-tauri/target/release/bundle/nsis/latest.json`.
+4. Check a clean install and an upgrade from the previous version on an
+   isolated Windows machine. Confirm the version in Settings and verify
+   the update signature against the embedded public key.
+5. When the maintainer approves publication, prepare a draft GitHub release
+   for the tested commit with tag `v<version>`. Attach the **matching**
+   `Pier_<version>_x64-setup.exe` and `latest.json` from the same build.
+   The manifest embeds the detached `.sig`. Review the release notes,
+   download links and signing policy before making it the latest release.
+
+An unsigned CI installer cannot be substituted for the signed updater
+payload. Any change to the final executable requires a fresh updater
+signature and manifest. For a bad release, prepare a higher, corrected
+version instead of replacing files under an existing tag.
+
+## Optional Windows publisher signing
+
+Pier currently uses updater signatures only. Before applying for
+[SignPath Foundation](https://signpath.org/apply), review the
+[eligibility requirements](https://signpath.org/terms). Prepare links to the
+public MIT source, an existing Windows release, a successful build and
+the project's signing and privacy policies. Confirm multi-factor
+authentication and identify the author, reviewer and signing approver.
+
+If approved, document the provider and certificate attribution on the
+project and release pages. Configure the [GitHub build integration](https://docs.signpath.io/trusted-build-systems/github)
+to verify the source commit, product name and version, with manual approval
+for every signing request. Apply Windows signatures to the app and finished
+installer **before** producing the Tauri update signature for the final
+installer bytes. Verify both signatures before publishing.

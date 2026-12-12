@@ -360,6 +360,7 @@ struct Status {
     distro: Option<String>,
     distro_running: bool,
     engine_running: bool,
+    connections: usize,
     /// Pier let go of an idle engine; it is started again on demand.
     sleeping: bool,
     /// The engine is never let go of while idle (Settings).
@@ -486,6 +487,7 @@ async fn probe(state: &AppState) -> Result<Status, String> {
         distro,
         distro_running,
         engine_running,
+        connections: engine.connections(),
         sleeping,
         keep_running: engine.keeps_running(),
         start_on_login: startup::enabled(&state.product),

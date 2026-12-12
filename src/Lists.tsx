@@ -1,7 +1,6 @@
-import { useState } from "react";
 import * as api from "./api";
 import type { Container, Image, Volume } from "./api";
-import { PullBar, usePulling } from "./Pull";
+import { PullBar, usePulling, type PullForm } from "./Pull";
 import { Check, ConfirmButton, ConfirmTextButton, Empty, formatBytes, timeAgo, useSelection } from "./ui";
 
 type Run = (action: () => Promise<unknown>) => Promise<void>;
@@ -16,11 +15,15 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 function BulkActions(props: {
   selection: Selection;
   noun: string;
+  removing: boolean;
   remove: (id: string) => Promise<unknown>;
   run: Run;
   prune: React.ReactNode;
 }) {
   const { selection, noun } = props;
+  if (props.removing) {
+    return <button className="btn" disabled><span className="spinner" />Removing {noun}s…</button>;
+  }
   const count = selection.selected.size;
   if (count === 0) return <>{props.prune}</>;
   return (
@@ -30,9 +33,9 @@ function BulkActions(props: {
       </button>
       <ConfirmTextButton
         key="bulk"
+        targets={[...selection.selected]}
         text={`Delete ${plural(count, noun)}`}
         confirmText={`Click again to delete ${plural(count, noun)}`}
-        busyText={`Deleting ${plural(count, noun)}…`}
         onConfirm={() => props.run(() => api.runEach([...selection.selected], props.remove, "could not be deleted"))}
       />
     </>
@@ -42,21 +45,23 @@ function BulkActions(props: {
 // `distro` is the one these rows were loaded from; every action names it, and
 // the backend refuses the action if another distro has been selected since.
 
-export function Images({ distro, images, run }: { distro: string; images: Image[]; run: Run }) {
+export function Images({ distro, images, run, form, removing, remove }: {
+  distro: string; images: Image[]; run: Run; form: PullForm; removing: boolean; remove: Run;
+}) {
   const sorted = [...images].sort((a, b) => b.Created - a.Created);
   const total = images.reduce((sum, i) => sum + i.Size, 0);
-  const unused = images.filter((i) => i.Containers === 0).length;
+  const unused = images.filter((i) => i.Containers === 0).map((i) => i.Id);
   const selection = useSelection(sorted.map((i) => i.Id));
   // The strip is open while the user is typing a name, and for as long as a
   // pull runs, whichever page it was started from.
-  const [asking, setAsking] = useState(false);
-  const pullOpen = usePulling() || asking;
+  const pulling = usePulling();
 
   return (
     <div className="pane">
       <header className="toolbar">
         <Check
           label="Select all images"
+          disabled={removing || !images.length}
           checked={selection.all}
           partial={selection.some}
           onChange={selection.toggleAll}
@@ -65,33 +70,34 @@ export function Images({ distro, images, run }: { distro: string; images: Image[
         <span className="muted">
           {selection.selected.size > 0
             ? `${selection.selected.size} of ${images.length} selected`
-            : `${images.length} images, ${formatBytes(total)}`}
+            : `${plural(images.length, "image")}, ${formatBytes(total)}`}
         </span>
         <span className="spacer" />
-        {!pullOpen && (
-          <button className="btn" onClick={() => setAsking(true)}>
+        {!removing && !pulling && (!form.draft || form.draft.result) && (
+          <button className="btn" onClick={() => form.update({ image: "" })}>
             Pull image
           </button>
         )}
         <BulkActions
+          removing={removing}
           selection={selection}
           noun="image"
           remove={(id) => api.removeImage(distro, id)}
-          run={run}
+          run={remove}
           prune={
             <ConfirmTextButton
               key="prune"
-              text={`Remove unused${unused > 0 ? ` (${unused})` : ""}`}
-              confirmText={`Click again to delete ${plural(unused, "image")}`}
-              busyText="Removing images…"
-              disabled={unused === 0}
-              onConfirm={() => run(() => api.pruneImages(distro))}
+              targets={unused}
+              text={`Remove unused${unused.length ? ` (${unused.length})` : ""}`}
+              confirmText="Delete all unused images"
+              disabled={pulling || !unused.length}
+              onConfirm={() => remove(() => api.pruneImages(distro))}
             />
           }
         />
       </header>
-      {pullOpen && <PullBar distro={distro} run={run} onClose={() => setAsking(false)} />}
-      <div className="scroll">
+      {(pulling || (!removing && form.draft)) && <PullBar distro={distro} run={run} form={form} />}
+      <div className="scroll" inert={removing}>
         {images.length === 0 && <Empty title="No images" hint="Pulled and built images appear here." />}
         {sorted.map((img) => {
           const tag = img.RepoTags?.[0] ?? "<untagged>";
@@ -111,7 +117,7 @@ export function Images({ distro, images, run }: { distro: string; images: Image[
               <div className="cell muted">{timeAgo(new Date(img.Created * 1000))}</div>
               <div className="cell num">{formatBytes(img.Size)}</div>
               <div className="row-actions">
-                <ConfirmButton label="Delete image" onConfirm={() => run(() => api.removeImage(distro, img.Id))} />
+                <ConfirmButton label="Delete image" onConfirm={() => remove(() => api.removeImage(distro, img.Id))} />
               </div>
             </div>
           );
@@ -121,8 +127,8 @@ export function Images({ distro, images, run }: { distro: string; images: Image[
   );
 }
 
-export function Volumes(props: { distro: string; volumes: Volume[]; containers: Container[]; run: Run }) {
-  const { distro, volumes, containers, run } = props;
+export function Volumes(props: { distro: string; volumes: Volume[]; containers: Container[]; run: Run; removing: boolean }) {
+  const { distro, volumes, containers, run, removing } = props;
   const sorted = [...volumes].sort((a, b) => a.Name.localeCompare(b.Name));
   // Compose names volumes "<project>_<volume>"; use that to hint at the owner.
   const projects = new Set(containers.map((c) => c.Labels["com.docker.compose.project"]).filter(Boolean));
@@ -133,6 +139,7 @@ export function Volumes(props: { distro: string; volumes: Volume[]; containers: 
       <header className="toolbar">
         <Check
           label="Select all volumes"
+          disabled={removing || !volumes.length}
           checked={selection.all}
           partial={selection.some}
           onChange={selection.toggleAll}
@@ -141,10 +148,11 @@ export function Volumes(props: { distro: string; volumes: Volume[]; containers: 
         <span className="muted">
           {selection.selected.size > 0
             ? `${selection.selected.size} of ${volumes.length} selected`
-            : `${volumes.length} volumes`}
+            : plural(volumes.length, "volume")}
         </span>
         <span className="spacer" />
         <BulkActions
+          removing={removing}
           selection={selection}
           noun="volume"
           remove={(name) => api.removeVolume(distro, name)}
@@ -152,16 +160,16 @@ export function Volumes(props: { distro: string; volumes: Volume[]; containers: 
           prune={
             <ConfirmTextButton
               key="prune"
+              targets={sorted.map((v) => v.Name)}
               text="Remove unused"
-              confirmText="Click again to delete unused volumes and their data"
-              busyText="Removing volumes…"
+              confirmText="Delete all unused volumes and data"
               disabled={volumes.length === 0}
               onConfirm={() => run(() => api.pruneVolumes(distro))}
             />
           }
         />
       </header>
-      <div className="scroll">
+      <div className="scroll" inert={removing}>
         {volumes.length === 0 && <Empty title="No volumes" hint="Named volumes created by your containers appear here." />}
         {sorted.map((v) => {
           const owner = v.Labels?.["com.docker.compose.project"] ?? [...projects].find((p) => v.Name.startsWith(p + "_"));

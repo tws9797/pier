@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Activity, useCallback, useEffect, useRef, useState } from "react";
 import * as api from "./api";
 import type { Container, Image, Status, Volume } from "./api";
 import { Containers } from "./Containers";
 import { Images, Volumes } from "./Lists";
+import { usePullDraft } from "./Pull";
 import { Settings } from "./Settings";
+import { isActive, stopWarning } from "./engineStop";
 import { Empty, ErrorBoundary, Icon, WindowChrome } from "./ui";
 
 type View = "containers" | "images" | "volumes" | "settings";
@@ -13,26 +15,73 @@ type List = (typeof LISTS)[number];
 /** The lists on screen, and the distro they were loaded from. */
 interface Loaded {
   distro: string | null;
-  containers: Container[];
-  images: Image[];
-  volumes: Volume[];
+  containers?: Container[];
+  images?: Image[];
+  volumes?: Volume[];
+  errors: Partial<Record<List, string>>;
 }
-const NOTHING: Loaded = { distro: null, containers: [], images: [], volumes: [] };
+const NOTHING: Loaded = { distro: null, errors: {} };
+
+interface StopRequest {
+  distro: string;
+  shutdown: boolean;
+  warning: string;
+}
+
+function StopDialog({ request, cancel, confirm }: {
+  request: StopRequest;
+  cancel: () => void;
+  confirm: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const el = dialog.current!;
+    el.showModal();
+    return () => el.close();
+  }, []);
+  return (
+    <dialog
+      ref={dialog}
+      className="stop-dialog"
+      aria-labelledby="stop-title"
+      aria-describedby="stop-warning"
+      onCancel={cancel}
+      // Keep Escape and other shortcuts out of the container pane behind the modal.
+      onKeyDown={(event) => event.stopPropagation()}
+    >
+      <h1 id="stop-title">{request.shutdown ? "Shut down" : "Stop Docker in"} {request.distro}?</h1>
+      <p id="stop-warning">{request.warning}</p>
+      <div>
+        <button className="btn" onClick={cancel}>Cancel</button>
+        <button className="btn danger" onClick={confirm}>{request.shutdown ? "Shut down distro" : "Stop Docker"}</button>
+      </div>
+    </dialog>
+  );
+}
 
 export default function App() {
   const [view, setView] = useState<View>("containers");
   const [status, setStatus] = useState<Status | null>(null);
   const [loaded, setLoaded] = useState<Loaded>(NOTHING);
-  const [busy, setBusy] = useState<"starting" | "stopping" | null>(null);
+  // Keep in-flight controls locked even if the user leaves the list and returns.
+  const [pending, setPending] = useState<Set<string>>(new Set());
+  const [removals, setRemovals] = useState<Set<string>>(new Set());
+  const [busy, setBusy] = useState<"starting" | "stopping" | "checking" | "switching" | null>(null);
+  const [request, setRequest] = useState<StopRequest | null>(null);
+  const jobs = useRef(new Map<string, number>());
+  const [statusError, setStatusError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const distro = status?.distro ?? null;
+  const form = usePullDraft(distro);
   const distroNow = useRef(distro);
   distroNow.current = distro;
   // Rows are only ever shown next to the distro they were loaded from: right
   // after a switch the lists are empty until the new distro's data is in, so
   // there is never a row on screen whose button would act somewhere else.
-  const { containers, images, volumes } = loaded.distro === distro ? loaded : NOTHING;
+  const current = loaded.distro === distro ? loaded : NOTHING;
+  const staleList = view !== "settings" && current[view] && current.errors[view] ? view : null;
+  const { containers = [], images = [], volumes = [] } = current;
 
   const up = status?.engineRunning ?? false;
   /** The engine was let go while idle and is being started again for this window. */
@@ -54,7 +103,11 @@ export default function App() {
       try {
         do {
           run.again = false;
-          await api.getStatus().then(setStatus, (e) => setError(api.errorText(e)));
+          await api.getStatus().then((s) => {
+            setStatus(s);
+            setStatusError(null);
+            if (!s.engineRunning || s.distro !== distroNow.current) setLoaded(NOTHING);
+          }, (e) => setStatusError(api.errorText(e)));
         } while (run.again);
       } finally {
         statusRun.current = null;
@@ -80,10 +133,7 @@ export default function App() {
     const wanted = () => distroNow.current === from && upNow.current;
     const ask = (): Promise<Container[] | Image[] | Volume[]> =>
       list === "containers" ? api.listContainers(from) : list === "images" ? api.listImages(from) : api.listVolumes(from);
-    const result = await api.retrying(ask, wanted);
-    if (result.ok) return result.value;
-    if (wanted()) setError(`Could not load ${list}: ${api.errorText(result.error)}`);
-    return null;
+    return api.retrying(ask, wanted);
   }, []);
   const refresh = useCallback((list: List): Promise<void> => {
     const running = loading.current[list];
@@ -92,23 +142,33 @@ export default function App() {
       return running.done;
     }
     const state = { again: false, done: Promise.resolve() };
+    loading.current[list] = state;
     state.done = (async () => {
       try {
         do {
           state.again = false;
           const from = distroNow.current;
-          if (!from) return;
-          const rows = await load(list, from);
+          if (!from || !upNow.current) break;
+          const result = await load(list, from);
           // An answer from a distro that is no longer selected is dropped.
           if (distroNow.current !== from) state.again = true;
-          // No answer: what is on screen stays as it is, rather than going empty.
-          else if (rows) setLoaded((prev) => ({ ...(prev.distro === from ? prev : NOTHING), distro: from, [list]: rows }));
+          else if (upNow.current) {
+            setLoaded((prev) => {
+              const data = prev.distro === from ? prev : NOTHING;
+              const errors = { ...data.errors };
+              if (result.ok) {
+                delete errors[list];
+                return { ...data, distro: from, errors, [list]: result.value };
+              }
+              errors[list] = api.errorText(result.error);
+              return { ...data, distro: from, errors };
+            });
+          }
         } while (state.again);
       } finally {
         delete loading.current[list];
       }
     })();
-    loading.current[list] = state;
     return state.done;
   }, [load]);
   const refreshData = useCallback(() => Promise.all(LISTS.map(refresh)), [refresh]);
@@ -132,7 +192,7 @@ export default function App() {
     if (!visible) return;
     refreshStatus();
     // Poll faster while a sleeping engine is coming back, so the wait looks short.
-    const t = setInterval(refreshStatus, waking ? 1000 : 5000);
+    const t = setInterval(() => { if (!statusRun.current) void refreshStatus(); }, waking ? 1000 : 5000);
     return () => clearInterval(t);
   }, [visible, waking, refreshStatus]);
 
@@ -143,7 +203,7 @@ export default function App() {
   useEffect(() => {
     // Nothing is asked of an engine that is being stopped. The backend refuses
     // such requests anyway; this just avoids making them.
-    if (!up || !visible || busy === "stopping") return;
+    if (!up || !visible || busy) return;
     refreshData();
     const off = api.onDockerEvent((e) => {
       if (e.type === "container") {
@@ -174,17 +234,26 @@ export default function App() {
   /** Runs an action, surfaces its error, then refreshes the lists. */
   const run = useCallback(
     async (action: () => Promise<unknown>) => {
+      if (!distro) return;
+      setError(null);
+      const counts = jobs.current;
+      counts.set(distro, (counts.get(distro) ?? 0) + 1);
       try {
         await action();
       } catch (e) {
-        setError(api.errorText(e));
+        setError(`${distro}: ${api.errorText(e)}`);
+      } finally {
+        const left = counts.get(distro)! - 1;
+        if (left) counts.set(distro, left);
+        else counts.delete(distro);
       }
-      await refreshData();
+      if (distroNow.current === distro && upNow.current) await refreshData();
     },
-    [refreshData],
+    [distro, refreshData],
   );
 
-  const engineAction = async (label: "starting" | "stopping", action: () => Promise<unknown>) => {
+  const engineAction = async (label: "starting" | "stopping" | "switching", action: () => Promise<unknown>) => {
+    setError(null);
     setBusy(label);
     try {
       await action();
@@ -194,12 +263,66 @@ export default function App() {
     await refreshStatus();
     setBusy(null);
   };
-  const toggleEngine = () => {
-    if (!distro) return;
-    return up ? engineAction("stopping", () => api.stopEngine(distro)) : engineAction("starting", () => api.startEngine(distro));
+  const act = async (ids: string[], action: (id: string) => Promise<unknown>) => {
+    if (ids.some((id) => pending.has(id))) return;
+    setPending((p) => new Set([...p, ...ids]));
+    try {
+      await run(() => api.runEach(ids, action));
+    } finally {
+      setPending((p) => new Set([...p].filter((id) => !ids.includes(id))));
+    }
   };
-  /** Always a shutdown, whether or not the engine is up: it must never start anything. */
-  const shutdownDistro = () => distro && engineAction("stopping", () => api.stopEngine(distro, true));
+  // A prune can outlive this page. Keep conflicting writes locked through
+  // the refresh, without blocking another list or a different distro.
+  const scope = JSON.stringify([distro, view]);
+  const removing = removals.has(scope);
+  const remove = async (action: () => Promise<unknown>) => {
+    if (removing) return;
+    setRemovals((prev) => new Set(prev).add(scope));
+    try {
+      await run(action);
+    } finally {
+      setRemovals((prev) => {
+        const next = new Set(prev);
+        next.delete(scope);
+        return next;
+      });
+    }
+  };
+  const stop = (target: string, shutdown: boolean) => {
+    setRequest(null);
+    return engineAction("stopping", () => api.stopEngine(target, shutdown));
+  };
+  const toggleEngine = async () => {
+    if (!distro || busy) return;
+    if (!up) return engineAction("starting", () => api.startEngine(distro));
+    // Never infer "idle" from an empty, filtered or stale list on screen.
+    setBusy("checking");
+    // A stalled engine must still give the user a way to stop it.
+    let timer = 0;
+    const timeout = new Promise<null>((resolve) => { timer = window.setTimeout(() => resolve(null), 3000); });
+    const latest = await Promise.race([api.getStatus().catch(() => null), timeout]);
+    if (latest && (latest.distro !== distro || !latest.engineRunning)) {
+      clearTimeout(timer);
+      await refreshStatus();
+      setBusy(null);
+      return;
+    }
+    const rows = latest ? await Promise.race([api.listContainers(distro).catch(() => null), timeout]) : null;
+    clearTimeout(timer);
+    const warning = stopWarning(latest, rows, jobs.current.has(distro));
+    if (distroNow.current === distro && upNow.current) {
+      if (!warning) return stop(distro, false);
+      setRequest({ distro, shutdown: false, warning });
+    }
+    setBusy(null);
+  };
+  const shutdownDistro = () => {
+    if (distro && !busy) setRequest({
+      distro, shutdown: true,
+      warning: `This stops every process in ${distro}, including Docker and any open shells. Unsaved work may be lost.`,
+    });
+  };
 
   useEffect(() => {
     if (!error) return;
@@ -208,14 +331,15 @@ export default function App() {
   }, [error]);
 
   const nav: { id: View; label: string; icon: string; count?: number }[] = [
-    { id: "containers", label: "Containers", icon: "box", count: containers.filter((c) => c.State === "running").length },
+    { id: "containers", label: "Containers", icon: "box", count: containers.filter(isActive).length },
     { id: "images", label: "Images", icon: "layers", count: images.length },
     { id: "volumes", label: "Volumes", icon: "disk", count: volumes.length },
     { id: "settings", label: "Settings", icon: "gear" },
   ];
 
   const engineLabel =
-    busy === "starting" ? "Starting…" : busy === "stopping" ? "Stopping…" : up ? "Running" : waking ? "Waking…" : "Stopped";
+    busy === "starting" ? "Starting…" : busy === "stopping" ? "Stopping…" : busy === "switching" ? "Switching…" :
+    busy === "checking" || !status ? "Checking…" : up ? "Running" : waking ? "Waking…" : "Stopped";
 
   return (
     <div className={api.hasWindowControls ? "app desktop" : "app"}>
@@ -233,7 +357,8 @@ export default function App() {
             <button key={n.id} className={"nav-item" + (view === n.id ? " active" : "")} onClick={() => setView(n.id)}>
               <Icon name={n.icon} />
               <span>{n.label}</span>
-              {up && n.count !== undefined && <span className="count">{n.count}</span>}
+              {up && n.id !== "settings" && current[n.id] && !current.errors[n.id] &&
+                <span className="count">{n.count}</span>}
               {n.id === "settings" && update?.available && <span className="dot update" title="An update is available" />}
             </button>
           ))}
@@ -245,25 +370,40 @@ export default function App() {
             <span className="engine-state">{engineLabel}</span>
             {up && status?.version && <span className="muted">v{status.version}</span>}
           </div>
-          <div className="muted engine-distro">{status?.distro ?? "No WSL distro found"}</div>
+          <div className="muted engine-distro">{status ? status.distro ?? "No WSL distro found" : ""}</div>
           <button className="btn block" disabled={!status?.distro || busy !== null || waking} onClick={() => toggleEngine()}>
             {up ? "Stop engine" : "Start engine"}
           </button>
         </div>
       </aside>
 
-      <main className="main">
-        <ErrorBoundary key={view}>
-        {view === "settings" ? (
+      <main className="main" inert={busy === "checking" || busy === "stopping" || busy === "switching"}>
+        {/* Retain the filter, selected row, tab and search, but release the
+            stream, stats and keyboard listeners while the list is away. */}
+        {up && distro && current.containers && (
+          <Activity mode={view === "containers" ? "visible" : "hidden"} key={distro}>
+            <ErrorBoundary>
+              <Containers distro={distro} containers={containers} pending={pending} act={act} onError={setError} />
+            </ErrorBoundary>
+          </Activity>
+        )}
+        <ErrorBoundary key={JSON.stringify([view, distro])}>
+        {!status ? (
+          <Empty title={statusError ? "Could not check WSL" : "Checking WSL…"} hint={statusError ?? undefined}>
+            {statusError && <button className="btn" onClick={refreshStatus}>Try again</button>}
+          </Empty>
+        ) : view === "settings" ? (
           <Settings
             status={status}
+            busy={busy !== null || waking}
+            onSwitch={(name) => engineAction("switching", () => api.setDistro(name))}
             update={update}
             onUpdate={setUpdate}
             onChanged={refreshStatus}
             onShutdown={shutdownDistro}
             onError={setError}
           />
-        ) : !status ? null : !up ? (
+        ) : !up ? (
           <Empty
             title={waking ? "Waking the Docker engine…" : status.distro ? "Docker engine is stopped" : "No WSL distro found"}
             hint={
@@ -280,19 +420,32 @@ export default function App() {
               </button>
             )}
           </Empty>
-        ) : view === "containers" ? (
-          <Containers distro={distro ?? ""} containers={containers} run={run} onError={setError} />
-        ) : view === "images" ? (
-          <Images distro={distro ?? ""} images={images} run={run} />
+        ) : !current[view] && current.errors[view] ? (
+          <Empty title={`Could not load ${view}`} hint={current.errors[view]}>
+            <button className="btn" onClick={() => refresh(view)}>Try again</button>
+          </Empty>
+        ) : !current[view] ? (
+          <Empty title={`Loading ${view}…`} />
+        ) : view === "containers" ? null : view === "images" ? (
+          <Images distro={distro ?? ""} images={images} run={run} form={form} removing={removing} remove={remove} />
         ) : (
-          <Volumes distro={distro ?? ""} volumes={volumes} containers={containers} run={run} />
+          <Volumes distro={distro ?? ""} volumes={volumes} containers={containers} run={remove} removing={removing} />
         )}
         </ErrorBoundary>
       </main>
 
-      {error && (
+      {request && request.distro === distro && (
+        <StopDialog request={request} cancel={() => setRequest(null)} confirm={() => stop(request.distro, request.shutdown)} />
+      )}
+      {staleList && !error && !statusError && (
+        <div className="toast" role="alert">
+          Showing the last known {staleList}. {current.errors[staleList]}{" "}
+          <button className="btn small" onClick={() => refresh(staleList)}>Try again</button>
+        </div>
+      )}
+      {(error || (status && statusError)) && (
         <div className="toast" role="alert" onClick={() => setError(null)}>
-          {error}
+          {error ?? `Could not refresh WSL status: ${statusError}`}
         </div>
       )}
     </div>

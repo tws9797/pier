@@ -30,25 +30,27 @@ function Field({ name, children }: { name: string; children: ReactNode }) {
 }
 
 /** What `docker inspect` says about a container, laid out for reading. */
-export function Inspect({ distro, id }: { distro: string; id: string }) {
+export function Inspect({ distro, id, state: rowState }: { distro: string; id: string; state: string }) {
   const [info, setInfo] = useState<api.Inspect | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
-    const load = () =>
-      api.inspectContainer(distro, id).then(
-        (i) => !cancelled && (setInfo(i), setError(null)),
-        (e) => !cancelled && setError(api.errorText(e)),
+    let latest = 0;
+    const load = () => {
+      const request = ++latest;
+      return api.inspectContainer(distro, id).then(
+        (i) => request === latest && (setInfo(i), setError(null)),
+        (e) => request === latest && setError(api.errorText(e)),
       );
+    };
     load();
     // Its state changes when it starts, stops or is renamed.
     const off = api.onDockerEvent((e) => e.type === "container" && e.id === id && load());
     return () => {
-      cancelled = true;
+      latest++;
       off();
     };
-  }, [distro, id]);
+  }, [distro, id, rowState]);
 
   if (error) return <div className="inspect muted">{error}</div>;
   if (!info) return <div className="inspect muted">Loading…</div>;

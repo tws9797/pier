@@ -271,6 +271,23 @@ nav {
   padding: 0 calc(var(--controls) + 10px) 0 20px;
   border-bottom: 1px solid var(--border);
 }
+.toolbar > .muted, .group-name, .logs-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.toolbar > .check, .toolbar > button, .logs-head > button {
+  flex: none;
+}
+@media (max-width: 960px) {
+  .desktop .toolbar {
+    gap: 6px;
+    padding-left: 10px;
+  }
+  .desktop .toolbar .btn {
+    padding: 0 7px;
+  }
+}
 h1 {
   font-size: 15px;
   font-weight: 600;
@@ -451,6 +468,9 @@ button:focus-visible {
   flex: none;
   visibility: hidden;
 }
+.row-actions:has(.danger.btn) > .icon-btn {
+  display: none;
+}
 .row:hover .row-actions,
 .row:focus-within .row-actions,
 .row.selected .row-actions,
@@ -593,6 +613,7 @@ button:disabled {
 
 /* Logs */
 .logs {
+  container-type: inline-size;
   position: relative;
   flex: none;
   display: flex;
@@ -754,6 +775,34 @@ button:disabled {
   outline: none;
   user-select: text;
 }
+/* A side pane can be as narrow as 280px. Keep the controls on screen. */
+@container (max-width: 560px) {
+  .logs-head {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
+    height: auto;
+    gap: 4px;
+    padding: 5px 8px;
+  }
+  .logs-head .spacer {
+    display: none;
+  }
+  .logs-head .tabs {
+    margin: 0;
+  }
+  .logs-find {
+    grid-row: 2;
+    grid-column: 1 / 4;
+  }
+  .logs-find input {
+    flex: 1;
+    width: 0;
+  }
+  .logs-head .btn {
+    grid-row: 2;
+    grid-column: 4;
+  }
+}
 .logs-find input:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent);
@@ -900,6 +949,15 @@ select {
 .pull-name {
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pull-error {
+  color: var(--red);
+  padding: 6px 16px;
+  overflow-wrap: anywhere;
+  max-height: 90px;
+  overflow: auto;
+  user-select: text;
 }
 .pull-track {
   flex: 1;
@@ -915,7 +973,28 @@ select {
   transition: width 0.15s linear;
 }
 
+.stop-dialog {
+  max-width: min(390px, 90vw);
+  padding: 20px;
+  color: var(--text);
+  background: var(--bg-side);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.stop-dialog::backdrop {
+  background: rgb(0 0 0 / 0.45);
+}
+.stop-dialog > div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+}
 .toast {
+  overflow-wrap: anywhere;
+  max-height: 30vh;
+  overflow: auto;
   position: fixed;
   left: 50%;
   bottom: 18px;

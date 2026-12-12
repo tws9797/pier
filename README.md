@@ -1,139 +1,107 @@
-# Pier
+<p align="center">
+  <img src="src-tauri/icons/128x128.png" width="72" alt="">
+</p>
 
-A small Docker manager for Windows. It does not ship its own VM: it drives the
-Docker Engine that already lives in one of your WSL2 distros.
+<h1 align="center">Pier</h1>
 
-Working name; to rename, change `productName`/`identifier` in
-`src-tauri/tauri.conf.json`, the pipe name in `src-tauri/src/bridge.rs` and the
-brand in `src/App.tsx`.
+<p align="center">
+  Manage Docker in WSL2 from a Windows desktop app.
+</p>
 
-## Prerequisites (Windows)
+<p align="center">
+  <a href="https://github.com/tws9797/pier/releases/latest"><strong>Download for Windows x64</strong></a>
+  · <a href="README.zh-CN.md">中文指南</a>
+  · <a href="docs/guide.md">User guide</a>
+  · <a href="#code-signing-policy">Code signing policy</a>
+  · <a href="LICENSE">MIT</a>
+</p>
 
-- Node 20+
-- Rust: `winget install Rustlang.Rustup`, plus the "Desktop development with
-  C++" workload of Visual Studio Build Tools
-- A WSL2 distro with Docker Engine installed (`docker.io` or `docker-ce`)
+![Pier showing Compose services, resource usage and a search for payments in the API container logs](docs/screenshots/containers.jpg)
 
-## Run
+*The screenshots use Pier's browser preview with sample data.*
+
+Pier connects to Docker Engine in a WSL2 distribution you choose. Keep using
+your existing Docker volumes, Compose projects and CLI. Pier runs in the
+Windows tray and uses the WSL environment you already have.
+
+- **Find a container.** Filter by name or image, see CPU and memory use,
+  and start or stop the matching services in a Compose project.
+- **Trace a problem.** Search live logs and inspect ports, mounts and
+  networks alongside the list.
+- **Manage storage.** Pull public images, review selected images or volumes
+  and confirm cleanup before it runs.
+- **Connect your tools.** Point the Windows Docker CLI at Pier and switch
+  back to your previous context from Settings.
+
+## Get started
+
+1. On Windows x64, run `wsl --list --verbose` in PowerShell. Choose a
+   version 2 distribution that already has Docker Engine installed.
+   Pier doesn't bundle a Linux distribution, Docker Engine or the Windows CLI.
+2. Download `Pier_<version>_x64-setup.exe` from
+   [GitHub Releases](https://github.com/tws9797/pier/releases/latest).
+   See the [signing policy](#code-signing-policy) before installing.
+3. Open **Settings → WSL distro** and check the selected distribution.
+   Choose **Start engine** if it's stopped.
+4. Open **Containers** and select a row to see its logs. If the list is
+   empty, [try a public image](docs/guide.md#pull-your-first-image).
+
+Closing the window leaves Pier in the tray. To exit, use **Quit** in
+the tray menu. [Read the guide](docs/guide.md) for idle behavior, keyboard
+shortcuts, cleanup, troubleshooting and uninstall instructions.
+
+## Code signing policy
+
+The [maintainer, tws9797](https://github.com/tws9797), reviews contributions
+and approves releases. The in-app updater verifies the downloaded installer
+against the public key embedded in Pier before running it. The current
+installer has no Windows Authenticode signature. Windows may show
+**Unknown publisher** on a manual install.
+
+Use the release page above for normal installs. GitHub Actions produces
+unsigned test builds without an update manifest.
+[Build and release instructions](docs/releasing.md) explain how to verify
+artifacts and configure updates for a fork.
+
+### Privacy and network access
+
+Opening the window checks GitHub Releases for updates. Pier caches
+successful checks in memory for 24 hours. You can check again in Settings.
+An installer downloads only when you choose to install an update.
+[GitHub's privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)
+covers these requests.
+
+Pier communicates with Docker locally through WSL. Pulling an image asks
+Docker to contact the image registry under that registry's privacy policy.
+The bridge gives clients running as your Windows user control of Docker in
+the selected distribution. The WSL relay runs as root. Review logs and
+environment variables for secrets before sharing them.
+
+## Develop
+
+Use Node.js 24 and npm. For the desktop app, also install stable Rust
+with the MSVC toolchain and the **Desktop development with C++** workload
+in Visual Studio Build Tools.
 
 ```powershell
-npm install
-npm run tauri dev      # first build takes a few minutes
-.\scripts\release.ps1  # signed installer and latest.json, for a release
+npm ci
+npm run dev         # Browser preview with sample data
 ```
 
-`npm run tauri build` needs the update signing key in
-`TAURI_SIGNING_PRIVATE_KEY` (the path of the key file); `release.ps1` sets
-it from `%UserProfile%\.tauri\pier.key`. `npm run tauri build -- --no-bundle`
-builds just the program and needs no key. A release must carry both the
-installer and `latest.json`, or installed copies will not find it.
+For a real Docker connection, stop the preview and run `npm run tauri dev`
+on Windows with WSL2. Check the selected distribution before making changes.
 
-`npm run dev` alone opens the UI in a browser on sample data, which is the
-quickest way to work on the frontend.
-
-## How it works
-
-```
-React UI ── invoke ──► Rust core ── wsl.exe -d <distro> -u root ── nc -U /var/run/docker.sock
-                          │
-docker.exe ── \\.\pipe\pier_docker ──┘   (same relay, raw bytes)
+```powershell
+npm test
+npm run build
+cargo test --lib --locked --manifest-path src-tauri/Cargo.toml
 ```
 
-- `src-tauri/src/wsl.rs`: everything that calls `wsl.exe`: listing distros,
-  starting/stopping dockerd, the socket relay, the keep-alive process.
-- `src-tauri/src/docker.rs`: HTTP/1.1 client for the Docker Engine API that
-  runs over the relay's stdin/stdout.
-- `src-tauri/src/bridge.rs`: named pipe so Windows-side tools can use the
-  engine.
-- `src-tauri/src/lib.rs`: Tauri commands, tray icon, Docker event forwarding.
-- `src/`: the UI. `api.ts` is the only file that talks to the backend;
-  `docker_api` is a generic pass-through, so most new features need no Rust.
+The Rust tests that require a disposable WSL environment are ignored by
+default. See [how Pier works](docs/architecture.md) and the
+[build guide](docs/releasing.md) for details.
 
-Things worth knowing:
+## License
 
-- Status polling never boots a stopped distro. Starting the engine, or a
-  Windows tool connecting to the pipe, does. The exception is an engine you
-  stopped yourself (Stop, or "shut down distro"): until it is started again
-  the pipe closes connections unanswered, so an IDE probing in the background
-  cannot bring the distro back.
-- While the engine is in use Pier holds a `sleep infinity` session open,
-  because WSL shuts a distro down soon after its last session ends. "In use"
-  means the window is open, a Windows tool is connected to the pipe, or a
-  container is running. After 5 minutes with none of those (`PIER_IDLE_SECS`
-  overrides it) Pier lets go of the session and the event stream, so WSL can
-  shut the distro down; your own sessions in that distro are left alone. The
-  next pipe connection, or opening the window, starts the engine again. The
-  rule lives in `src-tauri/src/engine.rs`. "Keep the engine running when
-  nothing is using it" in Settings turns this off; the choice is saved in
-  `config.json` as `keepRunning`.
-- Pier never stops Docker by itself. Only Stop in the window (and "Stop
-  engine and shut down distro") does. Going to sleep lets go of Pier's own
-  WSL session and event stream and nothing else, because Pier cannot see
-  Docker being used from inside the distro: a `docker build` or `docker
-  pull` typed into a shell there is neither a container nor a pipe
-  connection, it can connect at any moment, and stopping dockerd would cut
-  it off.
-
-  When memory comes back is therefore up to WSL, which shuts a distro down
-  once nothing in it holds it open:
-  - With systemd, that happens by itself shortly after Pier lets go
-    (services, dockerd included, do not hold a distro open), unless you
-    have a shell or a task of your own in the distro.
-  - Without systemd, dockerd is an ordinary process and does hold the
-    distro open. Nothing is given back until you press Stop, which frees
-    the engine's memory; the rest follows when WSL shuts the distro down.
-- Ending a `wsl.exe` also ends its `wslhost.exe` helper (`Session` in
-  wsl.rs). WSL starts that helper to keep a console-less session open if
-  wsl.exe goes away; left behind, it holds the distro up for ever. Pier's
-  own process is in a job object, so its children end with it even on a
-  crash.
-- The relay into the distro is whichever of these it finds: `nc` if it
-  supports unix sockets (netcat-openbsd; BusyBox's does not), `socat`,
-  `docker system dial-stdio`, `python3`.
-- Which distro the window shows and which distros Pier keeps awake are
-  separate. Selecting another distro does not let go of the previous one if
-  its engine was up and it may have containers running: it stays held in the
-  background and is checked every 5 minutes, and let go once nothing runs
-  there. Stopping it from Pier lets go of it at once.
-- Docker not answering is not the same as Docker being gone. A probe that
-  fails changes nothing; after three in a row, or five failed reconnects of
-  the event stream, Pier looks for the `dockerd` process in the distro and
-  lets go only if it is not there.
-- Closing the window destroys it and its WebView2 processes; the tray icon,
-  the bridge and the event watcher keep running in the Rust process. Clicking
-  the tray icon creates the window again. Quit from the tray menu.
-- The relay runs as root in the distro, so the pipe gives your Windows user
-  full control of Docker, the same as Docker Desktop's pipe does.
-- "Use Pier for docker commands" in Settings runs `docker context create
-  pier` and `docker context use pier` for you (`src-tauri/src/context.rs`).
-  The context in use before is remembered (in `docker-context` next to
-  `config.json`) and is what "Stop using Pier" goes back to. It needs a
-  docker.exe on PATH; Pier does not ship one (`winget install
-  Docker.DockerCLI` installs the CLI on its own, without Docker Desktop).
-- "Memory limit" in Settings is the `memory` line under `[wsl2]` in
-  `%UserProfile%\.wslconfig` (`src-tauri/src/wslconfig.rs`). It is WSL's
-  setting, for all distros together, not Pier's: Pier changes that one line
-  and leaves the rest of the file alone. WSL reads it when its virtual
-  machine starts, so a change applies once every distro has stopped; Pier
-  does not run `wsl --shutdown` for you.
-- Updates (`src-tauri/src/update.rs`): when the window opens, at most once
-  a day, Pier asks GitHub for `latest.json` of the newest release, and shows
-  a dot on Settings if it names a newer version. Nothing is installed
-  without a click. The installer must be signed with the key whose public
-  half is in `tauri.conf.json`; the private half is not in the repository.
-  Versions before 0.1.6 do not look for updates, and 0.1.6 finds one but
-  cannot install it (its installer was killed along with Pier's other child
-  processes, which is why `update.rs` starts the installer itself, outside the job), so
-  anything before 0.1.7 has to be upgraded by hand once.
-- "Pull image" pulls public images only: no registry credentials are sent.
-  Stopping the request (Cancel, or closing the window) makes Docker abandon
-  the pull.
-
-## Not done yet
-
-- Pulling from a private registry, building an image
-- Stop does not stop containerd (about 75 MB with no containers, for as
-  long as the distro stays up).
-- `name.pier.local` domains with HTTPS
-- `docker run -i` with piped stdin through the bridge (named pipes have no
-  half-close; Docker's own pipe uses a zero-byte-write convention for it)
+[MIT](LICENSE). Keep the copyright and permission notice with copies or
+substantial portions of Pier. Third-party components retain their own licenses.

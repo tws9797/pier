@@ -26,23 +26,50 @@ const watch = (w: () => void) => {
 
 type Run = (action: () => Promise<unknown>) => Promise<void>;
 
+type Draft = { image: string; error?: string; result?: string };
+
+/** In-memory only. Editing a name in one distro must never prefill another. */
+export function usePullDraft(distro: string | null) {
+  const [drafts, setDrafts] = useState(new Map<string, Draft>());
+  const update = (next: Draft | null) => {
+    if (!distro) return;
+    setDrafts((prev) => {
+      const copy = new Map(prev);
+      if (next) copy.set(distro, next);
+      else copy.delete(distro);
+      return copy;
+    });
+  };
+  return { draft: distro ? drafts.get(distro) : undefined, update };
+}
+
+export type PullForm = ReturnType<typeof usePullDraft>;
+
 /** Starts a pull. `run` shows the reason if it fails and reloads the lists either way. */
-function start(distro: string, image: string, run: Run) {
+function start(distro: string, image: string, run: Run, update: PullForm["update"]) {
+  if (running) return;
   // The backend hands back the means to cancel at once, before Docker or the
   // registry has answered. A Cancel pressed in the instant before that is
   // remembered and carried out when it arrives.
   let cancelled = false;
-  set({ distro, image, progress: null, cancel: () => void (cancelled = true) });
+  const cancel = () => { cancelled = true; };
+  set({ distro, image: image.replace(/^docker pull /, "").trim(), progress: null, cancel });
   return run(async () => {
+    let active = true;
     try {
-      const pull = await api.pullImage(distro, image, (progress) => running && set({ ...running, progress }));
+      const pull = await api.pullImage(distro, image, (progress) => active && running && set({ ...running, progress }));
       if (cancelled) pull.cancel();
       else if (running) set({ ...running, cancel: pull.cancel });
-      await pull.finished;
+      const result = await pull.finished;
+      update({ image: "", result });
     } catch (e) {
-      // Stopping it was the user's doing; there is nothing to report.
-      if (e !== "Cancelled") throw e;
+      if (cancelled || e === "Cancelled") update({ image });
+      else {
+        update({ image, error: api.errorText(e) });
+        throw `Could not pull ${image}: ${api.errorText(e)}`;
+      }
     } finally {
+      active = false;
       set(null);
     }
   });
@@ -58,9 +85,10 @@ function describe(p: api.PullProgress | null) {
  * The strip under the Images toolbar: a box to type an image name into, or
  * the progress of the pull that is running.
  */
-export function PullBar({ distro, run, onClose }: { distro: string; run: Run; onClose: () => void }) {
+export function PullBar({ distro, run, form }: { distro: string; run: Run; form: PullForm }) {
   const pull = useSyncExternalStore(watch, () => running);
-  const [image, setImage] = useState("");
+  const { draft, update } = form;
+  const image = draft?.image ?? "";
 
   if (pull) {
     const p = pull.progress;
@@ -81,12 +109,20 @@ export function PullBar({ distro, run, onClose }: { distro: string; run: Run; on
     );
   }
 
+  if (draft?.result) return (
+    <div className="pull" role="status">
+      <span className="pull-name" title={draft.result}>{draft.result}</span>
+      <span className="spacer" />
+      <button className="btn small" onClick={() => update(null)}>Dismiss</button>
+    </div>
+  );
   return (
+    <>
     <form
       className="pull"
       onSubmit={(e) => {
         e.preventDefault();
-        if (image.trim()) void start(distro, image.trim(), run);
+        if (image.trim()) void start(distro, image.trim(), run, update);
       }}
     >
       <input
@@ -95,16 +131,18 @@ export function PullBar({ distro, run, onClose }: { distro: string; run: Run; on
         placeholder="Image to pull, for example nginx:alpine"
         aria-label="Image to pull"
         value={image}
-        onChange={(e) => setImage(e.target.value)}
-        onKeyDown={(e) => e.key === "Escape" && onClose()}
+        onChange={(e) => update({ image: e.target.value })}
+        onKeyDown={(e) => e.key === "Escape" && update(null)}
       />
       <button className="btn small primary" disabled={!image.trim()}>
         Pull
       </button>
-      <button type="button" className="btn small" onClick={onClose}>
+      <button type="button" className="btn small" onClick={() => update(null)}>
         Close
       </button>
     </form>
+    {draft?.error && <div className="pull-error">{draft.error}</div>}
+    </>
   );
 }
 

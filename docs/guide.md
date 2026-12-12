@@ -1,0 +1,113 @@
+# Using Pier
+
+[Download for Windows x64](https://github.com/tws9797/pier/releases/latest) · [中文指南](../README.zh-CN.md) · [Code signing policy](../README.md#code-signing-policy)
+
+## Choose an engine
+
+1. Run `wsl --list --verbose` in PowerShell. Find the distribution where
+   you installed Docker Engine and check that **VERSION** is **2**.
+   If you need a distribution or an engine, see Microsoft's
+   [WSL setup](https://learn.microsoft.com/windows/wsl/install) and
+   Docker's [Engine installation guide](https://docs.docker.com/engine/install/).
+2. Install the Windows x64 setup file from the release page. In Pier,
+   choose **Settings → WSL distro** and select that distribution.
+3. Check the name at the bottom left. Select **Start engine** if needed.
+   The sidebar should show **Running** and a Docker version.
+
+Each distribution has its own containers, images and volumes. Switching
+distributions changes where Pier and clients connected to its pipe send
+commands. The previous engine can keep running.
+
+## Pull your first image
+
+1. In **Images**, select **Pull image** and enter `alpine:3.21`. Choose
+   **Pull**. Pier can pull public images without registry credentials.
+2. You can visit another page while it downloads. Return to **Images** to
+   see progress. The original distribution receives the image even if
+   you switch away. Keep the window open until the pull finishes.
+3. After the image appears, select **Dismiss**. To retry after a failure,
+   correct the name in the same field and choose **Pull** again.
+
+Pulling downloads an image. To create a container, use Docker in the same
+distribution. For a short example, run this in its Linux shell with a
+Docker account that can access the local engine.
+
+```sh
+docker run --rm alpine:3.21 sh -c 'echo "Hello from Pier" && sleep 120'
+```
+
+In **Containers**, filter by `alpine` and select the new row to find
+`Hello from Pier` in **Logs**. Docker removes this example container
+when it exits after two minutes. The downloaded image remains.
+
+## Follow a service
+
+Select a row to see **Logs**. Use **Inspect** to check the image, ports,
+mounted volumes, networks, environment and raw Docker metadata. Treat logs,
+environment variables and raw JSON as sensitive when sharing screenshots.
+
+![Sample MySQL container with the Inspect panel docked to the right, showing its data volume](screenshots/inspect.jpg)
+
+| To do this | Use |
+| --- | --- |
+| Filter by container name or image | Ctrl+F with the panel closed |
+| Navigate the filtered list | Down from the filter, then Up, Down, Home or End |
+| Toggle a row's panel | Enter or Space on the row |
+| Search a log | Ctrl+F with Logs open |
+| Move to the previous or next match | Enter or Shift+Enter in the search box |
+| Clear a search or dismiss a confirmation | Esc |
+
+Use the panel's split icon to move it to the side or bottom. Drag its
+divider to resize. A Compose group's start and stop buttons affect the
+matching rows while a filter is active. Clear the filter to target the
+whole project.
+
+## Use the Windows Docker CLI
+
+If you already have `docker.exe` on PATH, you can check the bridge from
+PowerShell for one command without changing the current context.
+
+```powershell
+docker --host npipe:////./pipe/pier_docker ps
+```
+
+To make that connection the default, select **Settings → Use Pier for
+docker commands**. This changes the Windows Docker context for other
+terminals and tools too. **Stop using Pier for docker commands** restores
+the previous context, or `default` if that context is gone.
+
+## Avoid losing work
+
+- **Close the window** to leave Pier in the tray. An active pull in the
+  window will be cancelled. Click the tray icon to reopen.
+- **Stop engine** may interrupt containers or Docker commands. Pier asks
+  for confirmation when it detects activity or cannot verify that Docker
+  is idle. Check your WSL terminals too. Pier cannot see every job launched
+  inside Linux.
+- **Stop engine and shut down distro** ends every process in the named
+  distribution, including shells and editors. Save your work first.
+- **Memory limit** changes the shared WSL2 virtual machine limit for
+  all distributions. The change takes effect the next time that VM starts.
+- **Delete** removes the selected items after confirmation. To cancel,
+  press Esc before the second click. **Remove unused** applies to the
+  entire selected engine. Even a named volume may contain important data
+  after its container has been removed. Back up data before cleanup.
+
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| No WSL distro found | Confirm WSL2 is installed and reopen Pier after adding a distribution. |
+| Engine will not start | Check the distribution name, that Docker Engine is installed there, and that the local Docker socket is available. See [relay options](architecture.md). |
+| Containers are missing | Clear the filter, check the sidebar distribution and compare the Windows CLI's `docker context show` with Settings. |
+| A volume is in use | Check **Inspect → Mounts** for stopped containers as well as running ones. |
+| Memory stays allocated | Close unused WSL shells. See [idle behavior](architecture.md) before stopping an engine. |
+| Update fails | Leave the current install in place and download the latest setup file from the release page. Versions before 0.1.7 require one manual upgrade. |
+
+## Uninstall
+
+If you enabled the Windows CLI integration, restore your previous context
+in Settings first. Undo any shared WSL memory limit you no longer want.
+Quit Pier from the tray, then remove **Pier** in **Windows Settings →
+Apps → Installed apps**. Your WSL distributions and Docker data are managed
+separately.

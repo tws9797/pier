@@ -304,7 +304,7 @@ impl Engine {
     }
 
     /// Open pipe connections served by the selected distro.
-    fn connections(&self) -> usize {
+    pub fn connections(&self) -> usize {
         let selected = self.distro.lock().unwrap();
         let connections = self.connections.lock().unwrap();
         selected.as_ref().and_then(|d| connections.get(d)).copied().unwrap_or(0)

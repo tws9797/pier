@@ -1,14 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import * as api from "./api";
 import type { Container } from "./api";
+import { isActive as isUp } from "./engineStop";
 import { DEFAULT_LOGS_LAYOUT, Logs } from "./Logs";
 import { ConfirmButton, Empty, formatBytes, IconButton, useStored } from "./ui";
 
-type Run = (action: () => Promise<unknown>) => Promise<void>;
-
 const name = (c: Container) => c.Names[0]?.replace(/^\//, "") ?? c.Id.slice(0, 12);
 const project = (c: Container) => c.Labels["com.docker.compose.project"];
-const isUp = (c: Container) => c.State === "running" || c.State === "restarting" || c.State === "paused";
 
 function publishedPorts(c: Container) {
   const tcp = c.Ports.filter((p) => p.PublicPort && p.Type === "tcp").map((p) => p.PublicPort!);
@@ -73,12 +71,17 @@ function useUsage(distro: string, runningIds: string[]) {
 
 const percent = (n: number) => (n >= 100 ? n.toFixed(0) : n.toFixed(1)) + "%";
 
-export function Containers(props: { distro: string; containers: Container[]; run: Run; onError: (e: string) => void }) {
+export function Containers(props: {
+  distro: string;
+  containers: Container[];
+  pending: Set<string>;
+  act: (ids: string[], action: (id: string) => Promise<unknown>) => Promise<void>;
+  onError: (e: string) => void;
+}) {
   // `distro` is the one these rows were loaded from; every action names it.
-  const { distro, containers, run } = props;
+  const { distro, containers, pending, act } = props;
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
-  const [pending, setPending] = useState<Set<string>>(new Set());
   const [logsLayout, setLogsLayout] = useStored("pier.logs", DEFAULT_LOGS_LAYOUT);
 
   const groups = useMemo(() => {
@@ -94,13 +97,6 @@ export function Containers(props: { distro: string; containers: Container[]; run
     // Compose projects first, alphabetically; standalone containers last.
     return [...map.entries()].sort(([a], [b]) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b)));
   }, [containers, query]);
-
-  const act = async (ids: string[], action: (id: string) => Promise<unknown>) => {
-    setPending((p) => new Set([...p, ...ids]));
-    // Four at a time: a big Compose project must not start one relay per container at once.
-    await run(() => api.runEach(ids, action));
-    setPending((p) => new Set([...p].filter((id) => !ids.includes(id))));
-  };
 
   const selectedContainer = containers.find((c) => c.Id === selected);
 
@@ -177,11 +173,18 @@ export function Containers(props: { distro: string; containers: Container[]; run
           {containers.length === 0 && (
             <Empty title="No containers yet" hint="Run docker compose up in your WSL distro and they will show up here." />
           )}
+          {containers.length > 0 && !groups.length && (
+            <Empty title="No matching containers">
+              <button className="btn" onClick={() => { setQuery(""); filterBox.current?.focus(); }}>Clear filter</button>
+            </Empty>
+          )}
           {groups.map(([group, items]) => {
             const running = items.filter(isUp);
             const stopped = items.filter((c) => !isUp(c));
+            const blocked = items.some((c) => pending.has(c.Id));
+            const scope = query.trim() ? "matching containers" : "all";
             return (
-              <section key={group || "standalone"} className="group">
+              <section key={group} className="group">
                 <div className="group-head">
                   <span className="group-name">{group || "Standalone"}</span>
                   <span className="muted">
@@ -192,14 +195,16 @@ export function Containers(props: { distro: string; containers: Container[]; run
                       {stopped.length > 0 && (
                         <IconButton
                           icon="play"
-                          label={`Start all in ${group}`}
+                          label={`Start ${scope} in ${group}`}
+                          disabled={blocked}
                           onClick={() => act(stopped.map((c) => c.Id), (id) => api.containerAction(distro, id, "start"))}
                         />
                       )}
                       {running.length > 0 && (
                         <IconButton
                           icon="stop"
-                          label={`Stop all in ${group}`}
+                          label={`Stop ${scope} in ${group}`}
+                          disabled={blocked}
                           onClick={() => act(running.map((c) => c.Id), (id) => api.containerAction(distro, id, "stop"))}
                         />
                       )}
@@ -259,6 +264,7 @@ export function Containers(props: { distro: string; containers: Container[]; run
                             <IconButton
                               icon="terminal"
                               label="Open shell"
+                              disabled={waiting}
                               onClick={() => api.openTerminal(distro, c.Id).catch((e) => props.onError(api.errorText(e)))}
                             />
                             <IconButton
@@ -282,7 +288,13 @@ export function Containers(props: { distro: string; containers: Container[]; run
                             onClick={() => act([c.Id], (id) => api.containerAction(distro, id, "start"))}
                           />
                         )}
-                        <ConfirmButton label="Delete container" onConfirm={() => act([c.Id], (id) => api.removeContainer(distro, id))} />
+                        <ConfirmButton
+                          key={c.State}
+                          label={`Delete container ${name(c)}`}
+                          confirm={up ? "Force delete" : "Confirm"}
+                          disabled={waiting}
+                          onConfirm={() => act([c.Id], (id) => api.removeContainer(distro, id, up))}
+                        />
                       </div>
                     </div>
                   );
@@ -297,6 +309,7 @@ export function Containers(props: { distro: string; containers: Container[]; run
             key={selectedContainer.Id}
             distro={distro}
             id={selectedContainer.Id}
+            state={selectedContainer.State}
             title={name(selectedContainer)}
             layout={logsLayout}
             onLayout={setLogsLayout}

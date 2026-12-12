@@ -1,7 +1,9 @@
 // Sample data so the UI can be worked on in a browser without Tauri or WSL.
 import type { Container, DockerContext, Image, Pull, PullProgress, Status, UpdateInfo, Volume, WslMemory } from "./api";
 
-let engine = true;
+const ubuntu = "Ubuntu-22.04";
+let selected = ubuntu;
+const engines = new Map([ubuntu, "Debian"].map((name) => [name, { up: true, running: true, images: [] as Image[] }]));
 const now = Math.floor(Date.now() / 1000);
 
 const c = (
@@ -32,7 +34,7 @@ let containers: Container[] = [
   c("adminer", "adminer:5", "running", "Up 2 days", [8081]),
 ];
 
-let images: Image[] = [
+engines.get(ubuntu)!.images = [
   ["php:8.5-fpm", 512e6, 3, 1],
   ["nginx:1.29-alpine", 52e6, 12, 1],
   ["mysql:8.4", 601e6, 20, 1],
@@ -56,22 +58,29 @@ let volumes: Volume[] = ["shop_mysql-data", "shop_redis-data", "blog_pgdata", "m
 const wait = <T>(v: T) => new Promise<T>((r) => setTimeout(() => r(v), 120));
 export const ok = () => wait(undefined);
 
-export const status = (): Promise<Status> =>
-  wait({
-    distros: ["Ubuntu-22.04", "Debian"],
+export const status = (): Promise<Status> => {
+  const engine = engines.get(selected)!;
+  return wait({
+    distros: [...engines.keys()],
     distro: selected,
-    distroRunning: engine,
-    engineRunning: engine,
+    distroRunning: engine.running,
+    engineRunning: engine.up,
+    connections: 0,
     sleeping: false,
     keepRunning,
     startOnLogin,
-    version: engine ? "29.8.2" : null,
+    version: engine.up ? "29.8.2" : null,
     appVersion: update.current,
     pipe: "\\\\.\\pipe\\pier_docker",
   });
+};
 
-export const setEngine = (on: boolean) => {
-  engine = on;
+export const setEngine = (distro: string, on: boolean, shutdown = false) => {
+  if (selected !== distro) return Promise.reject("The selected distro changed");
+  const engine = engines.get(distro)!;
+  engine.up = on;
+  engine.running = on || (engine.running && !shutdown);
+  if (!on && pulling?.distro === distro) pulling.cancel();
   return ok();
 };
 
@@ -88,36 +97,43 @@ export const setKeepRunning = (keep: boolean) => {
 };
 
 /** The sample data lives in Ubuntu-22.04; Debian is an engine with nothing in it. */
-let selected = "Ubuntu-22.04";
 export const setDistro = (name: string) => {
+  if (!engines.has(name)) return Promise.reject("No such distro");
   selected = name;
   return ok();
 };
 
 export function docker(distro: string, method: string, path: string): Promise<unknown> {
-  if (!engine) return Promise.reject("Docker engine is not reachable");
+  const engine = engines.get(distro);
+  if (!engine?.up) return Promise.reject("Docker engine is not reachable");
   // Like the real backend: a request for a distro that is no longer selected is refused.
   if (distro !== selected) return Promise.reject(`Nothing was done: this was meant for ${distro}`);
-  if (selected === "Debian") return wait(path === "/volumes" ? { Volumes: [] } : path.endsWith("/json") || path.includes("/json?") ? [] : null);
-  if (path.startsWith("/containers/json")) return wait(containers);
-  if (path.startsWith("/images/json")) return wait(images);
-  if (path === "/volumes") return wait({ Volumes: volumes });
+  if (path.startsWith("/containers/json")) return wait(distro === ubuntu ? containers : []);
+  if (path.startsWith("/images/json")) return wait(engine.images);
+  if (path === "/volumes") return wait({ Volumes: distro === ubuntu ? volumes : [] });
   // Pruning takes a while on a real engine; keep that visible in the demo.
   if (path.startsWith("/images/prune")) {
     return new Promise((r) => setTimeout(r, 1500)).then(() => {
-      images = images.filter((i) => i.Containers > 0);
+      engine.images = engine.images.filter((i) => i.Containers > 0);
       return null;
     });
   }
-  if (path.startsWith("/volumes/prune")) return new Promise((r) => setTimeout(() => r(null), 1500));
   if (method === "DELETE" && path.startsWith("/images/")) {
     const id = decodeURIComponent(path.slice("/images/".length));
-    if (images.find((i) => i.Id === id)?.Containers) return Promise.reject("conflict: image is being used by a container");
-    images = images.filter((i) => i.Id !== id);
+    if (engine.images.find((i) => i.Id === id)?.Containers) return Promise.reject("conflict: image is being used by a container");
+    engine.images = engine.images.filter((i) => i.Id !== id);
     return wait(null);
+  }
+  if (distro !== ubuntu) return Promise.reject("No such resource");
+  const inUse = (name: string) => containers.some((c) => mount(c) === name);
+  if (path.startsWith("/volumes/prune")) {
+    return new Promise((r) => setTimeout(r, 1500)).then(() => {
+      volumes = volumes.filter((v) => inUse(v.Name));
+    });
   }
   if (method === "DELETE" && path.startsWith("/volumes/")) {
     const name = decodeURIComponent(path.slice("/volumes/".length));
+    if (inUse(name)) return Promise.reject("conflict: volume is being used by a container");
     volumes = volumes.filter((v) => v.Name !== name);
     return wait(null);
   }
@@ -128,8 +144,12 @@ export function docker(distro: string, method: string, path: string): Promise<un
   }
   const m = path.match(/^\/containers\/([^/?]+)(?:\/(start|stop|restart))?/);
   if (m) {
-    if (method === "DELETE") containers = containers.filter((x) => x.Id !== m[1]);
-    else
+    if (method === "DELETE") {
+      const row = containers.find((x) => x.Id === m[1]);
+      if (row?.State === "running" && !path.includes("force=true")) return Promise.reject("Container is running");
+      containers = containers.filter((x) => x.Id !== m[1]);
+      engine.images = engine.images.map((i) => i.RepoTags?.includes(row?.Image ?? "") ? { ...i, Containers: 0 } : i);
+    } else
       containers = containers.map((x) =>
         x.Id !== m[1]
           ? x
@@ -140,6 +160,10 @@ export function docker(distro: string, method: string, path: string): Promise<un
   }
   return wait(null);
 }
+
+const mounts = new Map([["/shop-mysql-1", "shop_mysql-data"], ["/shop-redis-1", "shop_redis-data"],
+  ["/blog-postgres-1", "blog_pgdata"], ["/mailer", "mailer-uploads"]]);
+const mount = (c: Container) => mounts.get(c.Names[0]);
 
 /** A plausible `docker inspect` for a sample container. */
 function inspect(c: Container) {
@@ -157,7 +181,7 @@ function inspect(c: Container) {
       Running: running,
       StartedAt: "2026-11-25T06:02:11.004Z",
       FinishedAt: running ? "0001-01-01T00:00:00Z" : "2026-11-25T09:40:00.000Z",
-      ExitCode: running ? 0 : 137,
+      ExitCode: c.Status.includes("(137)") ? 137 : 0,
       Health: c.Status.includes("healthy") ? { Status: "healthy" } : undefined,
     },
     Config: {
@@ -167,8 +191,8 @@ function inspect(c: Container) {
       WorkingDir: "/app",
     },
     HostConfig: { RestartPolicy: { Name: project ? "unless-stopped" : "no" } },
-    Mounts: project
-      ? [{ Type: "volume", Name: `${project}_data`, Source: `/var/lib/docker/volumes/${project}_data/_data`, Destination: "/data", RW: true }]
+    Mounts: mount(c)
+      ? [{ Type: "volume", Name: mount(c), Source: `/var/lib/docker/volumes/${mount(c)}/_data`, Destination: "/data", RW: true }]
       : [],
     NetworkSettings: {
       Ports: Object.fromEntries(
@@ -183,7 +207,7 @@ function inspect(c: Container) {
 const used: Record<string, number> = {};
 let machine = 0;
 export function containerStats(distro: string, ids: string[]) {
-  if (!engine || distro !== selected) return Promise.reject("Docker engine is not reachable");
+  if (!engines.get(distro)?.up || distro !== selected) return Promise.reject("Docker engine is not reachable");
   machine += 3e9 * 8; // three seconds on eight cores
   return wait(
     ids.map((id, i) => {
@@ -202,20 +226,22 @@ export function containerStats(distro: string, ids: string[]) {
 
 /** A pull that takes a few seconds. A name with "missing" in it is refused; one with "broken" fails halfway. */
 export function pullImage(distro: string, image: string, onProgress: (p: PullProgress) => void): Promise<Pull> {
-  if (!engine || distro !== selected) return Promise.reject("Docker engine is not reachable");
-  const name = image.trim();
+  const engine = engines.get(distro);
+  if (!engine?.up || distro !== selected) return Promise.reject("Docker engine is not reachable");
+  const name = image.trim().replace(/^docker pull /, "").trim();
   if (!name) return Promise.reject("Type an image name, for example nginx:alpine");
+  if (!/^[a-zA-Z0-9._/:@-]+$/.test(name)) return Promise.reject(`"${name}" is not an image name`);
   if (name.includes("missing")) return Promise.reject(`pull access denied for ${name}, repository does not exist`);
   const tag = name.split("/").pop()!.includes(":") ? name : name + ":latest";
   const total = 184e6;
   let received = 0;
-  let timer = 0;
+  let cancel!: () => void;
   const finished = new Promise<string>((resolve, reject) => {
-    cancelPull = () => {
+    cancel = () => {
       clearInterval(timer);
       reject("Cancelled");
     };
-    timer = window.setInterval(() => {
+    const timer = setInterval(() => {
       received = Math.min(total, received + total / 20);
       onProgress({ layers: 6, done: Math.floor((received / total) * 6), received, total });
       if (name.includes("broken") && received > total / 2) {
@@ -223,17 +249,21 @@ export function pullImage(distro: string, image: string, onProgress: (p: PullPro
         reject("unexpected EOF");
       } else if (received >= total) {
         clearInterval(timer);
-        images = [
-          { Id: "sha256:" + Date.now().toString(16).padStart(64, "0"), RepoTags: [tag], Size: total, Created: Math.floor(Date.now() / 1000), Containers: 0 },
-          ...images.filter((i) => i.RepoTags?.[0] !== tag),
+        const previous = engine.images.find((i) => i.RepoTags?.includes(tag));
+        engine.images = [
+          previous ?? { Id: "sha256:" + Date.now().toString(16).padEnd(64, "0"), RepoTags: [tag], Size: total, Created: Math.floor(Date.now() / 1000), Containers: 0 },
+          ...engine.images.filter((i) => i !== previous),
         ];
         resolve(`Downloaded newer image for ${tag}`);
       }
     }, 150);
   });
-  return wait({ finished, cancel: () => cancelPull() });
+  pulling = { distro, cancel };
+  const clear = () => { if (pulling?.cancel === cancel) pulling = null; };
+  finished.then(clear, clear);
+  return wait({ finished, cancel });
 }
-let cancelPull = () => {};
+let pulling: { distro: string; cancel: () => void } | null = null;
 
 let context: DockerContext = { cli: true, current: "my-server", active: false, previous: null };
 export const dockerContext = () => wait(context);
@@ -248,10 +278,10 @@ export const setDockerContext = (pier: boolean) => {
 let update: UpdateInfo = { current: "0.1.5", available: "0.1.6", notes: "Looks for updates by itself." };
 export const checkUpdate = () => new Promise<UpdateInfo>((r) => setTimeout(() => r(update), 600));
 export const installUpdate = () =>
-  new Promise<void>((r) =>
+  new Promise<UpdateInfo>((r) =>
     setTimeout(() => {
       update = { current: update.available ?? update.current, available: null, notes: null };
-      r();
+      r(update);
     }, 1500),
   );
 

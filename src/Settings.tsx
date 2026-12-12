@@ -92,17 +92,17 @@ function Updates(props: {
   };
   const install = () => {
     setBusy("installing");
-    // On success Pier closes, so there is nothing to do afterwards.
-    api.installUpdate().catch((e) => {
-      onError(api.errorText(e));
-      setBusy(null);
-    });
+    // The desktop installer closes Pier. The browser preview stays open.
+    api.installUpdate()
+      .then((result) => { if (result) onUpdate(result); })
+      .catch((e) => onError(api.errorText(e)))
+      .finally(() => setBusy(null));
   };
   return (
     <section>
       <h2>Updates</h2>
       <p className="muted">
-        This is Pier {props.version}.{" "}
+        This is Pier {update?.current ?? props.version}.{" "}
         {update?.available
           ? `Version ${update.available} is available.`
           : checked
@@ -133,6 +133,8 @@ export function Settings(props: {
   update: api.UpdateInfo | null;
   onUpdate: (u: api.UpdateInfo) => void;
   onChanged: () => void;
+  busy: boolean;
+  onSwitch: (distro: string) => void;
   onShutdown: () => void;
   onError: (e: string) => void;
 }) {
@@ -172,14 +174,10 @@ export function Settings(props: {
           <h2>WSL distro</h2>
           <p className="muted">Pier manages the Docker Engine installed inside this distro.</p>
           <select
+            aria-label="WSL distro"
+            disabled={props.busy || !status.distros.length}
             value={status.distro ?? ""}
-            onChange={(e) =>
-              api
-                .setDistro(e.target.value)
-                .catch((err) => props.onError(api.errorText(err)))
-                // The switch happens even if it could not be saved, so always read it back.
-                .finally(props.onChanged)
-            }
+            onChange={(e) => props.onSwitch(e.target.value)}
           >
             {status.distros.map((d) => (
               <option key={d}>{d}</option>
@@ -285,7 +283,7 @@ export function Settings(props: {
             Stops Docker and shuts the distro down, which returns its memory to Windows. Anything else running in{" "}
             {status.distro ?? "the distro"} is stopped too.
           </p>
-          <button className="btn" disabled={!status.distroRunning} onClick={props.onShutdown}>
+          <button className="btn" disabled={props.busy || !status.distroRunning} onClick={props.onShutdown}>
             Stop engine and shut down distro
           </button>
         </section>
