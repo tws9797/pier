@@ -61,7 +61,7 @@ pub async fn run(engine: Arc<Engine>) {
 
 #[cfg(windows)]
 async fn relay(distro: &str, client: tokio::net::windows::named_pipe::NamedPipeServer) {
-    let Ok(mut relay) = crate::wsl::relay(distro) else { return };
+    let Ok(mut relay) = crate::wsl::bridge_relay(distro) else { return };
     let (Some(mut from_engine), Some(mut to_engine)) = (relay.stdout.take(), relay.stdin.take()) else {
         return;
     };

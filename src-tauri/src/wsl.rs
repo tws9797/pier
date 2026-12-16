@@ -14,11 +14,16 @@ use tokio::process::Command;
 /// Each tool is chosen by what it can do, not by its name: `nc` on Alpine
 /// (and anything else BusyBox-based) is BusyBox's, which has no `-U` and
 /// cannot open a unix socket at all. Picking it just because it is called
-/// `nc` left Pier unable to reach an engine that was up and running. Where
-/// nothing else fits, the Docker CLI itself is used: `docker system
-/// dial-stdio` is a stdin/stdout relay to the daemon, and it is there
-/// wherever Docker is installed.
+/// `nc` left Pier unable to reach an engine that was up and running.
+///
+/// The Windows pipe also carries upgraded connections (exec, attach, run).
+/// Docker can close just its write half after sending the last frame. OpenBSD
+/// nc -N waits for stdin too, while docker.exe waits for EOF from us. Prefer
+/// dial-stdio on that path. Ordinary UI requests keep the lightweight relay.
 const RELAY_SCRIPT: &str = r#"S=${PIER_DOCKER_SOCK:-/var/run/docker.sock}
+if [ "$1" = bridge ] && command -v docker >/dev/null 2>&1; then
+  exec docker -H "unix://$S" system dial-stdio
+fi
 if nc -h 2>&1 | grep -q -e '-U'; then exec nc -N -U "$S"
 elif command -v socat >/dev/null 2>&1; then exec socat -t 3600 - "UNIX-CONNECT:$S"
 elif command -v docker >/dev/null 2>&1; then exec docker -H "unix://$S" system dial-stdio
@@ -327,16 +332,23 @@ mod win {
 }
 /// A raw byte stream to the Docker socket on its stdin/stdout.
 pub fn relay(distro: &str) -> std::io::Result<Session> {
+    spawn_relay(distro, "http")
+}
+
+#[cfg(windows)]
+pub fn bridge_relay(distro: &str) -> std::io::Result<Session> {
+    spawn_relay(distro, "bridge")
+}
+
+fn spawn_relay(distro: &str, mode: &str) -> std::io::Result<Session> {
     let mut cmd = if cfg!(windows) {
         let mut c = wsl();
-        c.args(["-d", distro, "-u", "root", "-e", "sh", "-c", RELAY_SCRIPT]);
+        c.args(["-d", distro, "-u", "root", "-e", "sh"]);
         c
     } else {
-        let _ = distro;
-        let mut c = Command::new("sh");
-        c.args(["-c", RELAY_SCRIPT]);
-        c
+        Command::new("sh")
     };
+    cmd.args(["-c", RELAY_SCRIPT, "pier", mode]);
     Session::spawn(cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()))
 }
 

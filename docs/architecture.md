@@ -1,9 +1,9 @@
 # How Pier works
 
 ```
-React UI ── invoke ──► Rust core ── wsl.exe -d <distro> -u root ── nc -U /var/run/docker.sock
-                          │
-docker.exe ── \\.\pipe\pier_docker ──┘   (same relay, raw bytes)
+React UI   ── invoke ────────────► Rust core ── WSL relay ── /var/run/docker.sock
+                                      ▲
+docker.exe ── \\.\pipe\pier_docker ─────┘
 ```
 
 - `src-tauri/src/wsl.rs`: everything that calls `wsl.exe`: listing distros,
@@ -54,9 +54,13 @@ Things worth knowing:
   wsl.exe goes away; left behind, it holds the distro up for ever. Pier's
   own process is in a job object, so its children end with it even on a
   crash.
-- The relay into the distro is whichever of these it finds: `nc` if it
-  supports unix sockets (netcat-openbsd; BusyBox's does not), `socat`,
-  `docker system dial-stdio`, `python3`.
+- The Windows pipe prefers `docker system dial-stdio` inside the distro.
+  Docker can close its output while the client still has stdin open.
+  The relay must forward that EOF so `docker exec` and `docker run` can
+  return. OpenBSD `nc -N` can keep waiting for stdin in this case.
+- UI requests try `nc` with Unix socket support (netcat-openbsd), then
+  `socat`, `docker system dial-stdio`, and finally `python3`. The pipe
+  uses the same fallback order when the Docker CLI is absent.
 - Which distro the window shows and which distros Pier keeps awake are
   separate. Selecting another distro does not let go of the previous one if
   its engine was up and it may have containers running: it stays held in the
