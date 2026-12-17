@@ -51,5 +51,9 @@ $latest = Join-Path $dir 'latest.json'
 "sha256:    $((Get-FileHash $installer -Algorithm SHA256).Hash.ToLower())"
 "latest:    $latest"
 ''
+if ($version.Split('+')[0].Contains('-')) {
+    'Pre-release build for testing. Keep this installer and manifest off the stable update channel.'
+    return
+}
 'To publish (both files must be in the release, or installed copies will not see it):'
 "  gh release create v$version `"$installer`" `"$latest`" --repo $Repo --title `"Pier $version`" --notes-file <notes.md> --latest"

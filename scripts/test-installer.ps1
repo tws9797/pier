@@ -174,8 +174,8 @@ if (((Get-FileHash $config, $note).Hash -join ',') -ne $saved) {
 }
 Write-Output 'Verified default uninstall retained user data'
 
-if ($env:GITHUB_REF -eq 'refs/heads/test/0.3.0') {
-    $baseline = Join-Path $env:RUNNER_TEMP 'pier-baseline/src-tauri/target/candidate/Pier_0.2.0_x64-setup.exe'
+if ($env:GITHUB_REF -in 'refs/heads/test/0.3.0','refs/heads/test/1.0.0-rc.1') {
+    $baseline = Join-Path $env:RUNNER_TEMP 'pier-0.2.0/src-tauri/target/candidate/Pier_0.2.0_x64-setup.exe'
     Invoke-PierSetup $baseline '/S /NS'
     Assert-PierInstalled '0.2.0'
     # Exercise the other upgrade path, including an opt-in preference
@@ -189,5 +189,40 @@ if ($env:GITHUB_REF -eq 'refs/heads/test/0.3.0') {
         throw 'Upgrade from 0.2.0 changed the selected distro, preferences or context record'
     }
     Write-Output 'Verified upgrade from 0.2.0 with opt-in and missing target preserved'
+    Uninstall-PierTestCopy
+}
+
+if ($env:GITHUB_REF -eq 'refs/heads/test/1.0.0-rc.1') {
+    $baseline = Join-Path $env:RUNNER_TEMP 'pier-0.3.0/src-tauri/target/candidate/Pier_0.3.0_x64-setup.exe'
+    Invoke-PierSetup $baseline '/S /NS'
+    Assert-PierInstalled '0.3.0'
+    '{"distro":"Pier Test","keepRunning":true,"requireChoice":true}' |
+        Set-Content -LiteralPath $config -NoNewline
+    $saved = (Get-FileHash $config, $note).Hash -join ','
+    # Use the same arguments as the updater. Wait for NSIS only because
+    # its restarted child is expected to stay alive.
+    $setup = Start-Process $candidate -ArgumentList '/P /R /UPDATE' -PassThru -WindowStyle Hidden
+    if (!$setup.WaitForExit(90000) -or $setup.ExitCode -ne 0) { throw 'Update installer failed' }
+    Assert-PierInstalled $version
+    $deadline = (Get-Date).AddSeconds(30)
+    do {
+        $running = @(Get-Process -Name pier -ErrorAction SilentlyContinue | Where-Object Path -eq $exe)
+        if ($running.Count -eq 1 -and $running[0].MainWindowHandle) { break }
+        Start-Sleep -Milliseconds 500
+    } while ((Get-Date) -lt $deadline)
+    if ($running.Count -ne 1 -or !$running[0].MainWindowHandle) { throw 'Expected one reopened Pier window after update' }
+    $app = $running[0]
+    try {
+        $second = Start-Process $exe -PassThru -WindowStyle Hidden
+        if (!$second.WaitForExit(15000) -or $app.HasExited -or @(Get-Process -Name pier).Count -ne 1) {
+            throw 'Reopening Pier did not return to the existing instance'
+        }
+        if (((Get-FileHash $config, $note).Hash -join ',') -ne $saved) {
+            throw 'The restarted app changed settings or the previous Docker context'
+        }
+        Write-Output 'Verified upgrade from 0.3.0, automatic restart, single instance and retained settings'
+    } finally {
+        if (!$app.HasExited) { $app.Kill($true); $app.WaitForExit() }
+    }
     Uninstall-PierTestCopy
 }

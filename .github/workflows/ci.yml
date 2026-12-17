@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, 'test/0.2.0', 'test/0.3.0']
+    branches: [main, 'test/0.2.0', 'test/0.3.0', 'test/1.0.0-rc.1']
     tags: ['v*']
   pull_request:
   workflow_dispatch:
@@ -46,23 +46,33 @@ jobs:
       - run: cargo test --lib --locked
         working-directory: src-tauri
 
-      # 0.2.0 is a test build, so build its exact source instead of relying
-      # on an unpublished release URL or a short-lived Actions artifact.
-      - name: Build the 0.2.0 upgrade baseline
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/test/0.3.0'
+      # Test builds have no public release URL. Use the exact commits and
+      # separate output directories, sharing only Cargo's build cache.
+      - name: Build upgrade baselines
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/test/0.3.0' || github.ref == 'refs/heads/test/1.0.0-rc.1')
         shell: pwsh
         run: |
-          $baseline = Join-Path $env:RUNNER_TEMP 'pier-baseline'
-          New-Item -ItemType Directory -Path $baseline | Out-Null
-          git archive -o "$baseline/source.tar" fb201fe5ce7affac121d9cefb661036e39388415
-          if ($LASTEXITCODE) { throw "Missing 0.2.0 reference commit" }
-          tar -xf "$baseline/source.tar" -C $baseline
-          if ($LASTEXITCODE) { throw "Could not extract 0.2.0" }
           $env:CARGO_TARGET_DIR = Join-Path $PWD 'src-tauri/target'
-          Set-Location $baseline
-          npm ci
-          if ($LASTEXITCODE) { throw "Unable to install 0.2.0 dependencies" }
-          ./scripts/build-candidate.ps1
+          $sources = [ordered]@{ '0.2.0' = 'fb201fe5ce7affac121d9cefb661036e39388415' }
+          if ($env:GITHUB_REF -eq 'refs/heads/test/1.0.0-rc.1') {
+            $sources['0.3.0'] = 'be6e1fd98b279ac97b8d7c45013918d882ec25e5'
+          }
+          foreach ($ver in $sources.Keys) {
+            $baseline = Join-Path $env:RUNNER_TEMP "pier-$ver"
+            New-Item -ItemType Directory -Path $baseline | Out-Null
+            git archive -o "$baseline/source.tar" $sources[$ver]
+            if ($LASTEXITCODE) { throw "Missing $ver reference commit" }
+            tar -xf "$baseline/source.tar" -C $baseline
+            if ($LASTEXITCODE) { throw "Could not extract $ver" }
+            Push-Location $baseline
+            try {
+              npm ci
+              if ($LASTEXITCODE) { throw "Unable to install $ver dependencies" }
+              ./scripts/build-candidate.ps1
+            } finally {
+              Pop-Location
+            }
+          }
 
       # Pull requests run the tests only. Never expose release keys or publish here.
       - name: Package Windows x64 installer

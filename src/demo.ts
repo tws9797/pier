@@ -296,7 +296,7 @@ export const setDockerContext = (pier: boolean) => {
 };
 
 /** A newer version is on offer; "installing" it takes a moment and then it is the current one. */
-let update: UpdateInfo = { current: "0.3.0", available: "0.3.1", notes: "Sample update." };
+let update: UpdateInfo = { current: "1.0.0-rc.1", available: "1.0.0", notes: "Sample update." };
 export const checkUpdate = () => new Promise<UpdateInfo>((resolve, reject) => setTimeout(() => {
   if (failures.delete("update")) reject("Could not reach the update service.");
   else resolve(update);

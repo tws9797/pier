@@ -1,6 +1,13 @@
 # Building Pier for Windows
 
-[Code signing policy](../README.md#code-signing-policy) · [CI runs](https://github.com/tws9797/pier/actions/workflows/ci.yml) · [Release notes for 0.3.0](releases/0.3.0.md)
+[Code signing policy](../README.md#code-signing-policy) · [CI runs](https://github.com/tws9797/pier/actions/workflows/ci.yml) · [Release candidate notes](releases/1.0.0-rc.1.md)
+
+## Release candidate
+
+Features are frozen for 1.0.0-rc.1. Keep release candidates off the
+stable channel. Never mark one as latest or replace the stable update
+manifest. The local release script builds and signs a candidate without
+printing a stable publication command.
 
 Use PowerShell 7, Node.js 24, stable Rust for Windows x64 MSVC and Visual
 Studio Build Tools with the C++ desktop workload. Run commands at the
@@ -86,9 +93,13 @@ launch, after upgrade or at tray startup. WebView2 and other child process
 counts are reported separately. This does not install a live update or
 require a running Docker engine.
 
-The `test/0.3.0` branch also builds the 0.2.0 baseline from commit
-`fb201fe`. It checks the 0.2.0 → 0.3.0 upgrade with an explicit update
-opt-in and a missing target saved in the profile. Both must be preserved.
+Both `test/0.3.0` and `test/1.0.0-rc.1` build the 0.2.0 baseline from
+commit `fb201fe` to check that an update opt-in and a missing target
+survive the upgrade. The RC branch also builds 0.3.0 from `be6e1fd`
+and runs the installer with the updater's restart arguments. Verify the
+window reopens, a second launch returns to the same instance and user
+settings survive. This exercises the installer without downloading an
+unpublished update.
 
 Download the **Pier-windows-x64-unsigned-…** artifact from the matching
 commit's run within 14 days. Extract it, then compare the hash of the
@@ -123,7 +134,7 @@ installers out of GitHub Releases.
 4. Check a clean install and an upgrade from the previous version on an
    isolated Windows machine. Confirm the version in Settings and verify
    the update signature against the embedded public key.
-5. When the maintainer approves publication, prepare a draft GitHub release
+5. For a stable version only, when the maintainer approves publication, prepare a draft GitHub release
    for the tested commit with tag `v<version>`. Attach the **matching**
    `Pier_<version>_x64-setup.exe` and `latest.json` from the same build.
    The manifest embeds the detached `.sig`. Review the release notes,
