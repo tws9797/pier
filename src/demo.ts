@@ -77,6 +77,7 @@ export const status = (rescan = false): Promise<Status> => {
     sleeping: false,
     keepRunning,
     startOnLogin,
+    autoCheckUpdates,
     version: engine?.up ? "29.8.2" : null,
     appVersion: update.current,
     pipe: "\\\\.\\pipe\\pier_docker",
@@ -90,6 +91,12 @@ export const setEngine = (distro: string, on: boolean, shutdown = false) => {
   engine.up = on;
   engine.running = on || (engine.running && !shutdown);
   if (!on && pulling?.distro === distro) pulling.cancel();
+  return ok();
+};
+
+let autoCheckUpdates = false;
+export const setAutoCheckUpdates = (enabled: boolean) => {
+  autoCheckUpdates = enabled;
   return ok();
 };
 

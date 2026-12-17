@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import * as api from "./api";
 import { timeAgo } from "./ui";
 
@@ -33,6 +33,33 @@ function Field({ name, children }: { name: string; children: ReactNode }) {
 export function Inspect({ distro, id, state: rowState }: { distro: string; id: string; state: string }) {
   const [info, setInfo] = useState<api.Inspect | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [revealed, setRevealed] = useState<string | null>(null);
+
+  // React Activity preserves state when navigating away. Re-mask on hide
+  // and when switching windows, even if this container stays selected.
+  useLayoutEffect(() => {
+    const hide = () => setRevealed(null);
+    window.addEventListener("blur", hide);
+    return () => {
+      window.removeEventListener("blur", hide);
+      hide();
+    };
+  }, [distro, id]);
+
+  // Only render the one field the user requested. Never put masked text
+  // in a hidden element, tooltip or accessibility label.
+  function privateValue(key: string, name: string, value: string) {
+    const shown = revealed === key;
+    return (
+      <div className="private-value">
+        <button type="button" aria-expanded={shown} aria-label={`${shown ? "Hide" : "Show"} ${name}`}
+          onClick={() => setRevealed(shown ? null : key)}>
+          {shown ? "Hide" : "Show"}
+        </button>
+        <span className="mono">{shown ? value || "(empty)" : "••••••••"}</span>
+      </div>
+    );
+  }
 
   useEffect(() => {
     let latest = 0;
@@ -74,7 +101,7 @@ export function Inspect({ distro, id, state: rowState }: { distro: string; id: s
         </Field>
         <Field name="Image">{config.Image}</Field>
         <Field name="Command">
-          <span className="mono">{command}</span>
+          {privateValue("command", "command", command)}
         </Field>
         <Field name="Working dir">{config.WorkingDir}</Field>
         <Field name="Status">{status}</Field>
@@ -115,11 +142,12 @@ export function Inspect({ distro, id, state: rowState }: { distro: string; id: s
       </Section>
 
       <Section title="Environment" empty="No variables">
-        {env.map((line) => {
+        {env.map((line, i) => {
           const at = line.indexOf("=");
+          const name = at < 0 ? line : line.slice(0, at);
           return (
-            <Field key={line} name={at < 0 ? line : line.slice(0, at)}>
-              <span className="mono">{at < 0 ? " " : line.slice(at + 1) || " "}</span>
+            <Field key={`${i}:${name}`} name={name}>
+              {privateValue(`env:${i}:${name}`, name, at < 0 ? "" : line.slice(at + 1))}
             </Field>
           );
         })}
@@ -128,15 +156,19 @@ export function Inspect({ distro, id, state: rowState }: { distro: string; id: s
       <Section title="Labels" empty="No labels">
         {labels.map(([name, value]) => (
           <Field key={name} name={name}>
-            <span className="mono">{value || " "}</span>
+            {privateValue(`label:${name}`, name, value)}
           </Field>
         ))}
       </Section>
 
-      <details>
-        <summary>Raw JSON</summary>
-        <pre>{JSON.stringify(info, null, 2)}</pre>
-      </details>
+      <div className="private-value">
+        <button type="button" aria-expanded={revealed === "raw"}
+          onClick={() => setRevealed(revealed === "raw" ? null : "raw")}>
+          {revealed === "raw" ? "Hide" : "Show"} raw JSON
+        </button>
+        <span className="muted">May contain secrets</span>
+        {revealed === "raw" && <pre>{JSON.stringify(info, null, 2)}</pre>}
+      </div>
     </div>
   );
 }

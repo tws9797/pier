@@ -18,6 +18,7 @@ export interface Status {
   keepRunning: boolean;
   /** The app starts, in the tray, when the user signs in to Windows. */
   startOnLogin: boolean;
+  autoCheckUpdates: boolean;
   version: string | null;
   /** Pier's own version. */
   appVersion: string;
@@ -71,6 +72,8 @@ export const getStatus = (rescan = false) => (live ? invoke<Status>("status", { 
 export const setDistro = (name: string) => (live ? invoke<void>("set_distro", { name }) : demo.setDistro(name));
 export const setStartOnLogin = (enabled: boolean) =>
   live ? invoke<void>("set_start_on_login", { enabled }) : demo.setStartOnLogin(enabled);
+export const setAutoCheckUpdates = (enabled: boolean) =>
+  live ? invoke<void>("set_auto_check_updates", { enabled }) : demo.setAutoCheckUpdates(enabled);
 export const setKeepRunning = (keep: boolean) =>
   live ? invoke<void>("set_keep_running", { keep }) : demo.setKeepRunning(keep);
 /** Starts the engine in `distro`: the one on screen when Start was pressed, or nothing. */

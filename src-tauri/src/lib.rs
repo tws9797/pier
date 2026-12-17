@@ -25,15 +25,21 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
 
 #[derive(Default, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Selection {
+struct Preferences {
     distro: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     require_choice: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    auto_check_updates: bool,
 }
 
-impl Selection {
-    fn selected(name: &str) -> Self {
-        Self { distro: Some(name.into()), require_choice: false }
+impl Preferences {
+    fn with_distro(&self, name: &str) -> Self {
+        Self { distro: Some(name.into()), require_choice: false, ..self.clone() }
+    }
+
+    fn may_check_updates(&self, manual: bool) -> bool {
+        manual || self.auto_check_updates
     }
 }
 
@@ -43,7 +49,7 @@ struct AppState {
     version: Mutex<Option<String>>,
     distros: tokio::sync::Mutex<Option<(Instant, wsl::Distros)>>,
     // Kept even if the selected distro disappears, including across restarts.
-    preferred: Mutex<Selection>,
+    preferred: Mutex<Preferences>,
     streams: Mutex<HashMap<u32, LogStream>>,
     next_stream: AtomicU32,
     /// Goes up each time the main window is destroyed.
@@ -65,11 +71,19 @@ impl AppState {
             return Err(format!("{name} is not an available WSL2 distro. Refresh the list and choose again."));
         }
         let mut preferred = self.preferred.lock().unwrap();
-        let new = Selection::selected(&name);
+        let new = preferred.with_distro(&name);
         write_config(&self.config_path, &new, self.engine.keeps_running())?;
         *preferred = new;
         self.engine.select(name);
         *self.version.lock().unwrap() = None;
+        Ok(())
+    }
+
+    fn set_auto_check_updates(&self, enabled: bool) -> Result<(), String> {
+        let mut preferred = self.preferred.lock().unwrap();
+        let new = Preferences { auto_check_updates: enabled, ..preferred.clone() };
+        write_config(&self.config_path, &new, self.engine.keeps_running())?;
+        *preferred = new;
         Ok(())
     }
 
@@ -90,7 +104,7 @@ impl AppState {
             return Ok(preferred.distro.clone());
         }
         if preferred.distro.is_none() && installed.len() == 1 {
-            let new = Selection::selected(&installed[0]);
+            let new = preferred.with_distro(&installed[0]);
             write_config(&self.config_path, &new, self.engine.keeps_running())?;
             *preferred = new;
         }
@@ -151,12 +165,12 @@ impl AppState {
     }
 }
 
-fn write_config(path: &std::path::Path, selection: &Selection, keep_running: bool) -> Result<(), String> {
+fn write_config(path: &std::path::Path, preferences: &Preferences, keep_running: bool) -> Result<(), String> {
     let failed = |e: std::io::Error| format!("Could not save settings to {}: {e}", path.display());
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(failed)?;
     }
-    let mut config = json!(selection);
+    let mut config = json!(preferences);
     config["keepRunning"] = json!(keep_running);
     // An interrupted write must leave the last selected CLI target intact.
     let tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or_else(|| std::path::Path::new("."))).map_err(failed)?;
@@ -174,7 +188,7 @@ mod tests {
             engine: Arc::new(Engine::new(Some("test".into()))), // nothing here calls WSL
             version: Mutex::new(None),
             distros: tokio::sync::Mutex::new(None),
-            preferred: Mutex::new(Selection::selected("test")),
+            preferred: Mutex::new(Preferences::default().with_distro("test")),
             streams: Mutex::new(HashMap::new()),
             next_stream: AtomicU32::new(1),
             window_epoch: AtomicU32::new(0),
@@ -394,7 +408,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut state = state_with_a_window();
         state.config_path = dir.path().join("config.json");
-        *state.preferred.lock().unwrap() = Selection::default();
+        *state.preferred.lock().unwrap() = Preferences::default();
         let both = ["Ubuntu".to_string(), "Debian".to_string()];
         assert_eq!(state.reconcile(&both).unwrap(), None);
         assert!(state.engine.target().is_err());
@@ -419,7 +433,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut state = state_with_a_window();
         state.config_path = dir.path().join("config.json");
-        *state.preferred.lock().unwrap() = Selection::default();
+        *state.preferred.lock().unwrap() = Preferences::default();
         state.reconcile(&[]).unwrap();
         state.reconcile(&["Ubuntu".into()]).unwrap();
         assert!(state.engine.require("Ubuntu").is_ok());
@@ -431,18 +445,41 @@ mod tests {
     }
 
     #[test]
+    fn update_checks_need_consent_or_an_explicit_request() {
+        for json in [json!({}), json!({"distro": "Ubuntu", "keepRunning": true})] {
+            let prefs: Preferences = serde_json::from_value(json).unwrap();
+            assert!(!prefs.may_check_updates(false));
+            assert!(prefs.may_check_updates(true));
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = state_with_a_window();
+        let path = dir.path().join("config.json");
+        state.config_path = path.clone();
+        let saved = || serde_json::from_slice::<Preferences>(&std::fs::read(&path).unwrap()).unwrap();
+        state.set_auto_check_updates(true).unwrap();
+        state.choose("Ubuntu".into(), &["Ubuntu".into()]).unwrap();
+        assert!(saved().may_check_updates(false));
+        state.set_auto_check_updates(false).unwrap();
+        assert!(!saved().may_check_updates(false));
+        assert_eq!(saved().distro.as_deref(), Some("Ubuntu"));
+        state.config_path.push("blocked");
+        assert!(state.set_auto_check_updates(true).is_err());
+        assert!(!state.preferred.lock().unwrap().may_check_updates(false));
+    }
+
+    #[test]
     fn settings_are_written_and_a_failure_is_reported() {
         let dir = std::env::temp_dir().join(format!("pier-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
 
         let file = dir.join("config.json");
-        write_config(&file, &Selection::selected("Ubuntu"), true).unwrap();
+        write_config(&file, &Preferences::default().with_distro("Ubuntu"), true).unwrap();
         let saved: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
         assert_eq!(saved, json!({ "distro": "Ubuntu", "keepRunning": true }));
 
         // A config "directory" that is really a file cannot be written into.
         let blocked = file.join("config.json");
-        let error = write_config(&blocked, &Selection::selected("Ubuntu"), false).unwrap_err();
+        let error = write_config(&blocked, &Preferences::default().with_distro("Ubuntu"), false).unwrap_err();
         assert!(error.starts_with("Could not save settings to "), "{error}");
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -465,6 +502,7 @@ struct Status {
     keep_running: bool,
     /// The app is set to start (in the tray) when the user signs in.
     start_on_login: bool,
+    auto_check_updates: bool,
     version: Option<String>,
     /// Pier's own version.
     app_version: &'static str,
@@ -581,6 +619,7 @@ async fn probe(state: &AppState, rescan: bool) -> Result<Status, String> {
         sleeping,
         keep_running: engine.keeps_running(),
         start_on_login: startup::enabled(&state.product),
+        auto_check_updates: state.preferred.lock().unwrap().auto_check_updates,
         version,
         app_version: env!("CARGO_PKG_VERSION"),
         pipe: bridge::PIPE_NAME,
@@ -894,10 +933,17 @@ async fn pull_image(
 /// heard from the registry, before any layer is fetched.
 const PULL_ANSWER_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// Whether a newer Pier has been released. Asks GitHub at most once a day
-/// unless `fresh` (the button in Settings).
+#[tauri::command]
+fn set_auto_check_updates(state: State<'_, AppState>, enabled: bool) -> Result<(), String> {
+    state.set_auto_check_updates(enabled)
+}
+
+/// Only an explicit check in Settings can bypass the opt-in and cache.
 #[tauri::command]
 async fn update_check(app: AppHandle, state: State<'_, AppState>, fresh: bool) -> Result<update::Info, String> {
+    if !state.preferred.lock().unwrap().may_check_updates(fresh) {
+        return Err("Automatic update checks are disabled".into());
+    }
     update::check(&app, &state.updates, fresh).await
 }
 
@@ -1340,7 +1386,7 @@ pub fn run() {
             // A damaged settings file is not a first launch. Require an
             // explicit selection rather than guessing where to send commands.
             let preferred = serde_json::from_value(config.clone())
-                .unwrap_or(Selection { distro: None, require_choice: true });
+                .unwrap_or(Preferences { require_choice: true, ..Preferences::default() });
 
             let engine = Arc::new(Engine::new(None));
             engine.set_keep_running(config["keepRunning"].as_bool().unwrap_or(false));
@@ -1422,6 +1468,7 @@ pub fn run() {
             status,
             set_distro,
             set_keep_running,
+            set_auto_check_updates,
             set_start_on_login,
             engine_start,
             engine_stop,

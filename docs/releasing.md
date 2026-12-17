@@ -34,6 +34,12 @@ To review the production UI with sample data, run
    `?setup=removed`, confirm the CLI integration cannot be enabled until
    you choose a target. With `?setup=missing`, try starting Debian, check
    the persistent error, then switch to Ubuntu from the same page.
+7. In **Inspect**, reveal an environment value, then a label. Only the
+   label value should remain visible. Show raw JSON, switch to Settings
+   and return. The JSON and all values should be hidden again.
+8. In **Settings → Updates**, confirm automatic checks start off. Check
+   once and verify the switch stays off. Reload the preview, enable the
+   switch and confirm the sample update appears without installing it.
 
 The preview simulates the engine, Windows CLI settings and updates. For
 the ignored Rust tests, set `PIER_TEST_DISTRO` to a running, disposable WSL
@@ -46,6 +52,11 @@ cargo test --lib --locked --manifest-path src-tauri/Cargo.toml -- --ignored --te
 Use a disposable Windows environment for installer, upgrade, tray, shell
 and uninstall tests. Check that closing to the tray and reopening leaves
 one app instance and that the previous Docker context can be restored.
+For a clean install and an upgrade from a version without update preferences,
+verify opening the window makes no update request. Opt in, restart Pier,
+then opt out and restart again. Confirm the choice persists each time.
+Check that `docker ps` and `docker compose ls` work through the Pier context
+under the same Windows user.
 
 ## Build a test installer
 
@@ -60,8 +71,12 @@ the candidate, checks the installed executable and license against the build,
 and uninstalls it. It verifies the SHA-256 of the public 0.1.12 installer,
 installs it, adds sample user settings and upgrades in silent update mode.
 It checks the saved configuration, previous context record and sign-in entry
-before testing default uninstall. This does not exercise tray interactions,
-the live update service, or a running Docker engine.
+before testing default uninstall. Windows process and connection events
+are counted for 20 seconds per launch. The 0.1.12 update check must produce
+traffic. The candidate must make no direct outbound connections on clean
+launch, after upgrade or at tray startup. WebView2 and other child process
+counts are reported separately. This does not install a live update or
+require a running Docker engine.
 
 Download the **Pier-windows-x64-unsigned-…** artifact from the matching
 commit's run within 14 days. Extract it, then compare the hash of the

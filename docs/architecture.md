@@ -73,8 +73,9 @@ Things worth knowing:
 - Closing the window destroys it and its WebView2 processes; the tray icon,
   the bridge and the event watcher keep running in the Rust process. Clicking
   the tray icon creates the window again. Quit from the tray menu.
-- The relay runs as root in the distro, so the pipe gives your Windows user
-  full control of Docker, the same as Docker Desktop's pipe does.
+- The relay runs as root in the distro. Each local pipe instance grants
+  access to the process user's Windows SID and rejects remote clients.
+  Clients running as that user have full control of Docker.
 - "Use Pier for docker commands" in Settings runs `docker context create
   pier` and `docker context use pier` for you (`src-tauri/src/context.rs`).
   The context in use before is remembered (in `docker-context` next to
@@ -87,7 +88,9 @@ Things worth knowing:
   and leaves the rest of the file alone. WSL reads it when its virtual
   machine starts, so a change applies once every distro has stopped; Pier
   does not run `wsl --shutdown` for you.
-- Updates (`src-tauri/src/update.rs`): Pier shows a dot on Settings when
+- Updates (`src-tauri/src/update.rs`): checks are manual unless the user
+  enables `autoCheckUpdates` in Settings. The UI and backend both require
+  that preference for automatic checks. Pier shows a dot on Settings when
   `latest.json` names a newer version. See the [code signing policy](../README.md#code-signing-policy)
   for how Pier checks for updates and verifies installers.
   Versions before 0.1.6 do not look for updates, and 0.1.6 finds one but

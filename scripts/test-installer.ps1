@@ -74,11 +74,71 @@ function Uninstall-PierTestCopy {
     Write-Output 'Verified uninstall'
 }
 
+# Only on this disposable runner. Network events include short-lived and
+# blocked connections that a poll of the TCP table would miss. The old
+# version is a positive control for both the observer and the network.
+auditpol.exe /set '/subcategory:Filtering Platform Connection' /success:enable /failure:enable
+if ($LASTEXITCODE) { throw 'Could not audit connections' }
+auditpol.exe /set '/subcategory:Process Creation' /success:enable
+if ($LASTEXITCODE) { throw 'Could not audit app startup' }
+
+function Test-PierNetwork([string]$Scenario, [switch]$Control, [switch]$TrayOnly) {
+    $start = Get-Date
+    $launch = @{ FilePath = $exe; PassThru = $true; WindowStyle = 'Hidden' }
+    if ($TrayOnly) { $launch.ArgumentList = '--hidden' }
+    $app = Start-Process @launch
+    try {
+        Start-Sleep -Seconds 20
+        if ($app.HasExited) { throw "Pier exited during $Scenario" }
+        $tree = @{ [long]$app.Id = 'pier.exe' }
+        $observed = @{}
+        $filter = @{ LogName = 'Security'; Id = 4688, 5156, 5157; StartTime = $start }
+        # Walk creation events in order, including children that already
+        # exited. Log only aggregate counts, never addresses or command lines.
+        Get-WinEvent -FilterHashtable $filter -Oldest -ErrorAction Stop | ForEach-Object {
+            $fields = @{}
+            foreach ($item in ([xml]$_.ToXml()).Event.EventData.Data) {
+                $fields[$item.Name] = $item.InnerText
+            }
+            $processId = [long]$fields.ProcessId
+            if ($_.Id -eq 4688) {
+                $child = [long]$fields.NewProcessId
+                if ($tree.ContainsKey($processId)) {
+                    $tree[$child] = [IO.Path]::GetFileName($fields.NewProcessName)
+                } elseif ($child -ne $app.Id) {
+                    $tree.Remove($child)
+                }
+            } elseif ($tree.ContainsKey($processId) -and $fields.Direction -eq '%%14593') {
+                $image = $tree[$processId]
+                if ([IO.Path]::GetFileName($fields.Application) -ieq $image) {
+                    $observed[$image] = 1 + [int]$observed[$image]
+                }
+            }
+        }
+        $direct = [int]$observed['pier.exe']
+        $webview = [int]$observed['msedgewebview2.exe']
+        $other = [int]($observed.GetEnumerator() | Where-Object Key -notin @('pier.exe','msedgewebview2.exe') |
+            Measure-Object Value -Sum).Sum
+        Write-Output "$Scenario (20s) outbound events: Pier=$direct WebView2=$webview other children=$other"
+        if (!$TrayOnly -and $tree.Values -notcontains 'msedgewebview2.exe') { throw 'WebView2 did not start' }
+        if ($tree.Values -notcontains 'wsl.exe') { throw 'Pier did not reach the WSL status check' }
+        if ($Control) {
+            if (!$direct) { throw 'Missing 0.1.12 update traffic. Network test is inconclusive.' }
+        } elseif ($direct) {
+            throw "Unexpected Pier connection during $Scenario"
+        }
+    } finally {
+        if (!$app.HasExited) { $app.Kill($true); $app.WaitForExit() }
+    }
+}
+
 Invoke-PierSetup $candidate '/S /NS'
 Assert-PierInstalled $version
+Test-PierNetwork 'Clean install'
 Uninstall-PierTestCopy
 Invoke-PierSetup $previous '/S /NS'
 Assert-PierInstalled '0.1.12'
+Test-PierNetwork '0.1.12 control' -Control
 New-Item -ItemType Directory -Path $data -Force | Out-Null
 '{"distro":"Pier Test","keepRunning":true}' | Set-Content -LiteralPath $config -NoNewline
 'previous-test-context' | Set-Content -LiteralPath $note -NoNewline
@@ -93,6 +153,14 @@ if ((Get-ItemPropertyValue $startup Pier) -ne $command -or
     throw 'Upgrade changed settings, previous Docker context or start-up entry'
 }
 Write-Output 'Verified settings, previous Docker context and start-up entry after upgrade'
+Test-PierNetwork 'Upgrade from 0.1.12'
+Test-PierNetwork 'Tray startup after upgrade' -TrayOnly
+# The app may now remember that the fixture distro is missing. Compare
+# uninstall with the state immediately before it, after these launches.
+if ((Get-Content -Raw -LiteralPath $config | ConvertFrom-Json).autoCheckUpdates) {
+    throw 'An upgrade unexpectedly enabled automatic checks'
+}
+$saved = (Get-FileHash $config, $note).Hash -join ','
 Uninstall-PierTestCopy
 if (((Get-FileHash $config, $note).Hash -join ',') -ne $saved) {
     throw 'Default uninstall removed user settings or previous Docker context'

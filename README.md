@@ -66,17 +66,27 @@ artifacts and configure updates for a fork.
 
 ### Privacy and network access
 
-Opening the window checks GitHub Releases for updates. Pier caches
-successful checks in memory for 24 hours. You can check again in Settings.
-An installer downloads only when you choose to install an update.
-[GitHub's privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)
-covers these requests.
+**Zero telemetry.** We collect no user data. Pier never sends us usage
+events, device identifiers, crash reports, container information, logs or
+environment variables. No account is required. Pier talks to Docker locally
+through WSL and saves preferences on your PC.
 
-Pier communicates with Docker locally through WSL. Pulling an image asks
-Docker to contact the image registry under that registry's privacy policy.
-The bridge gives clients running as your Windows user control of Docker in
-the selected distribution. The WSL relay runs as root. Review logs and
-environment variables for secrets before sharing them.
+- **Updates are opt-in.** Automatic checks are off by default, including
+  after upgrading from an older version without this setting. In
+  **Settings → Updates**, use **Look for updates now** for a one-time check.
+  If you enable **Check for updates automatically**, Pier checks immediately
+  and whenever you open the window.
+  Successful checks are cached in memory for 24 hours. Installation always
+  requires your approval. [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)
+  receives normal request information such as your IP address.
+- **Other connections.** Pulling an image asks Docker to contact the
+  registry. Guide links open in your browser. Microsoft's
+  [WebView2 diagnostics](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/data-privacy)
+  follow Windows settings independently of Pier.
+- **Local access.** The Windows pipe accepts only local clients running as
+  your Windows user. They can control Docker in the selected distro through
+  a relay running as root. Inspect hides environment values, labels and the
+  command until you reveal them. Check logs and raw JSON before sharing.
 
 ## Develop
 

@@ -47,6 +47,14 @@ docker --host npipe:////./pipe/pier_docker ps
 
 **Settings → Use Pier for docker commands** 会改变 Windows Docker CLI 的默认上下文，也会影响其他使用它的终端和工具。点击 **Stop using Pier for docker commands** 可切回原上下文。如果原上下文已被删除，会回到 `default`。
 
+## 隐私与网络访问
+
+**零遥测。** 我们不收集任何用户数据。Pier 不向我们发送使用记录、设备标识、崩溃报告、容器信息、日志或环境变量。无需注册账号。Pier 通过 WSL 在本机与 Docker 通信，偏好设置保存在你的电脑上。
+
+- **自动检查更新默认关闭**，从没有这项设置的旧版本升级时也一样。在 **Settings → Updates** 点 **Look for updates now** 可手动检查一次。勾选 **Check for updates automatically** 后，Pier 会在开启时和打开窗口时检查更新。成功结果在内存中缓存 24 小时，安装仍需你确认。[GitHub](https://docs.github.com/zh/site-policy/privacy-policies/github-general-privacy-statement) 会收到 IP 地址等常规请求信息。
+- **其他联网行为**包括由 Docker 拉取镜像时访问镜像仓库，以及用浏览器打开你点击的指南链接。微软的 [WebView2 诊断数据](https://learn.microsoft.com/zh-cn/microsoft-edge/webview2/concepts/data-privacy) 由 Windows 设置管理，独立于 Pier。
+- **本地权限**方面，Windows 命名管道仅允许以当前 Windows 用户身份运行的本机客户端连接。它们可通过以 root 身份运行的中继控制所选发行版中的 Docker。Inspect 默认隐藏环境变量值、标签值和启动命令。分享日志或原始 JSON 前，请先检查敏感信息。
+
 ## 停止与卸载
 
 | 操作 | 影响 |

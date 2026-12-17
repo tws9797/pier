@@ -5,8 +5,8 @@
 //! signature was made with the key whose public half is in
 //! `tauri.conf.json`; the plugin does the checking and cannot be told not to.
 //!
-//! Looking for a release is one HTTPS request to github.com. It is made when
-//! the window opens, at most once a day, and when the user asks in Settings.
+//! Pier checks GitHub when asked in Settings. Only users who opt in also
+//! check on window open, reusing successful results for 24 hours in memory.
 //! Nothing is ever installed without a click.
 
 use serde::Serialize;

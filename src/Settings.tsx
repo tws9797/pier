@@ -66,29 +66,28 @@ function MemoryLimit({ onError }: { onError: (e: string) => void }) {
   );
 }
 
-/**
- * Which version is running and whether a newer one is out. `update` is what
- * the app found when the window opened (at most one look a day); the button
- * looks again now.
- */
 function Updates(props: {
-  /** The version that is running. */
-  version: string;
+  status: Status;
+  onChanged: () => void;
   update: api.UpdateInfo | null;
   onUpdate: (u: api.UpdateInfo) => void;
   onError: (e: string) => void;
 }) {
-  const { update, onUpdate, onError } = props;
+  const { update, onUpdate, onError, status } = props;
   const [busy, setBusy] = useState<"checking" | "installing" | null>(null);
-  const [checked, setChecked] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const toggleAutomatic = () => {
+    setSaving(true);
+    api.setAutoCheckUpdates(!status.autoCheckUpdates)
+      .then(props.onChanged)
+      .catch((e) => onError(api.errorText(e)))
+      .finally(() => setSaving(false));
+  };
   const check = () => {
     setBusy("checking");
     api
       .checkUpdate(true)
-      .then((u) => {
-        onUpdate(u);
-        setChecked(true);
-      }, (e) => onError(api.errorText(e)))
+      .then(onUpdate, (e) => onError(api.errorText(e)))
       .finally(() => setBusy(null));
   };
   const install = () => {
@@ -102,15 +101,23 @@ function Updates(props: {
   return (
     <section>
       <h2>Updates</h2>
+      <label className="option">
+        <Check label="Check for updates automatically" checked={status.autoCheckUpdates}
+          disabled={saving || busy !== null} onChange={toggleAutomatic} />
+        <span>Check for updates automatically</span>
+      </label>
       <p className="muted">
-        This is Pier {update?.current ?? props.version}.{" "}
-        {update?.available
-          ? `Version ${update.available} is available.`
-          : checked
-            ? "It is the newest version."
-            : "Pier looks for a newer version on GitHub when this window opens, at most once a day."}
+        Off by default. When enabled, Pier checks GitHub now and when you open the window.
+        Successful checks are cached for 24 hours while Pier runs. You choose when to install.
       </p>
-      {update?.available ? (
+      <p className="muted">
+        This is Pier {update?.current ?? status.appVersion}.{" "}
+        {update?.available ? `Version ${update.available} is available.` : update && "It is the newest version."}
+      </p>
+      <button className="btn" disabled={busy !== null || saving} onClick={check}>
+        {busy === "checking" ? "Looking…" : "Look for updates now"}
+      </button>
+      {update?.available && (
         <>
           <button className="btn primary" disabled={busy !== null} onClick={install}>
             {busy === "installing" ? "Installing…" : `Install ${update.available} and restart`}
@@ -120,10 +127,6 @@ function Updates(props: {
             WSL may shut it down in the meantime, which stops running containers.
           </p>
         </>
-      ) : (
-        <button className="btn" disabled={busy !== null} onClick={check}>
-          {busy === "checking" ? "Looking…" : "Look for updates now"}
-        </button>
       )}
     </section>
   );
@@ -284,7 +287,7 @@ export function Settings(props: {
           </button>
         </section>
 
-        <Updates version={status.appVersion} update={props.update} onUpdate={props.onUpdate} onError={onError} />
+        <Updates status={status} onChanged={props.onChanged} update={props.update} onUpdate={props.onUpdate} onError={onError} />
       </div>
     </div>
   );

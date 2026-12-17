@@ -183,11 +183,18 @@ export default function App() {
   const [visible, setVisible] = useState(document.visibilityState === "visible");
   useEffect(() => api.onVisibility(setVisible), []);
 
-  // Whether a newer Pier is out. Asked once per window; the backend asks
-  // GitHub at most once a day. Not being able to find out is not worth a
-  // message: Settings has a button that says why.
+  // Wait for the saved preference. Status polling must not repeat a check.
   const [update, setUpdate] = useState<api.UpdateInfo | null>(null);
-  useEffect(() => void api.checkUpdate().then(setUpdate, () => {}), []);
+  const manualUpdate = useRef(0);
+  useEffect(() => {
+    if (!status?.autoCheckUpdates) return;
+    let active = true;
+    const before = manualUpdate.current;
+    api.checkUpdate().then((result) => {
+      if (active && before === manualUpdate.current) setUpdate(result);
+    }, () => {});
+    return () => { active = false; };
+  }, [status?.autoCheckUpdates]);
 
   const [maximized, setMaximized] = useState(false);
   useEffect(() => api.onMaximizedChange(setMaximized), []);
@@ -426,7 +433,10 @@ export default function App() {
             status={status}
             {...picker}
             update={update}
-            onUpdate={setUpdate}
+            onUpdate={(result) => {
+              manualUpdate.current++;
+              setUpdate(result);
+            }}
             onChanged={refreshStatus}
             onShutdown={shutdownDistro}
             onError={setError}

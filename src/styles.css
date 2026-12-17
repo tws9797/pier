@@ -738,12 +738,19 @@ button:disabled {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.inspect details {
+.inspect > .private-value {
   margin-top: 14px;
 }
-.inspect summary {
-  color: var(--muted);
+.private-value button {
+  background: none;
+  border: 0;
+  padding: 0;
   cursor: pointer;
+  margin-right: 10px;
+  color: var(--accent);
+  font-size: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 .inspect pre {
   margin: 6px 0 0;
@@ -942,6 +949,9 @@ button:disabled {
 }
 .settings section:last-child {
   border-bottom: 0;
+}
+.settings .btn + .btn {
+  margin-left: 8px;
 }
 h2 {
   font-size: 13px;
