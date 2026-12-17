@@ -91,8 +91,12 @@ function Test-PierNetwork([string]$Scenario, [switch]$Control, [switch]$TrayOnly
         Start-Sleep -Seconds 20
         if ($app.HasExited) { throw "Pier exited during $Scenario" }
         $tree = @{ [long]$app.Id = 'pier.exe' }
+        # A short-lived WSL query can finish and its PID be reused during
+        # the observation window. Keep startup evidence separate from the
+        # current PID owners used to attribute later connections.
+        $started = @{}
         $observed = @{}
-        $filter = @{ LogName = 'Security'; Id = 4688, 5156, 5157; StartTime = $start }
+        $filter = @{ LogName = 'Security'; Id = 4688, 5156, 5157; StartTime = $start; EndTime = Get-Date }
         # Walk creation events in order, including children that already
         # exited. Log only aggregate counts, never addresses or command lines.
         Get-WinEvent -FilterHashtable $filter -Oldest -ErrorAction Stop | ForEach-Object {
@@ -104,7 +108,9 @@ function Test-PierNetwork([string]$Scenario, [switch]$Control, [switch]$TrayOnly
             if ($_.Id -eq 4688) {
                 $child = [long]$fields.NewProcessId
                 if ($tree.ContainsKey($processId)) {
-                    $tree[$child] = [IO.Path]::GetFileName($fields.NewProcessName)
+                    $name = [IO.Path]::GetFileName($fields.NewProcessName)
+                    $tree[$child] = $name
+                    $started[$name] = 1 + [int]$started[$name]
                 } elseif ($child -ne $app.Id) {
                     $tree.Remove($child)
                 }
@@ -120,8 +126,9 @@ function Test-PierNetwork([string]$Scenario, [switch]$Control, [switch]$TrayOnly
         $other = [int]($observed.GetEnumerator() | Where-Object Key -notin @('pier.exe','msedgewebview2.exe') |
             Measure-Object Value -Sum).Sum
         Write-Output "$Scenario (20s) outbound events: Pier=$direct WebView2=$webview other children=$other"
-        if (!$TrayOnly -and $tree.Values -notcontains 'msedgewebview2.exe') { throw 'WebView2 did not start' }
-        if ($tree.Values -notcontains 'wsl.exe') { throw 'Pier did not reach the WSL status check' }
+        Write-Output "$Scenario child starts: WSL=$([int]$started['wsl.exe']) WebView2=$([int]$started['msedgewebview2.exe'])"
+        if (!$TrayOnly -and !$started['msedgewebview2.exe']) { throw 'WebView2 did not start' }
+        if (!$started['wsl.exe']) { throw 'Pier did not reach the WSL status check' }
         if ($Control) {
             if (!$direct) { throw 'Missing 0.1.12 update traffic. Network test is inconclusive.' }
         } elseif ($direct) {
