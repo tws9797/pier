@@ -56,9 +56,25 @@ To review the production UI with sample data, run
     stays disabled until the pull finishes or is cancelled. Leave Settings
     during a simulated install and return to verify progress.
 
-The preview simulates the engine, Windows CLI settings and updates. For
-the ignored Rust tests, set `PIER_TEST_DISTRO` to a running, disposable WSL
-distribution with `pgrep` and run the following in a separate test process.
+The preview simulates the engine, Windows CLI settings and updates. Before
+shipping a bridge change, run the Windows Docker CLI against the bridge
+built from this checkout. Choose a running WSL distribution with Docker
+Engine and an existing local Alpine image. Substitute their names below.
+
+```powershell
+$env:PIER_TEST_DISTRO = "Ubuntu"
+$env:PIER_TEST_IMAGE = "alpine:3.21"
+cargo test --lib --locked --manifest-path src-tauri/Cargo.toml bridge::real_docker_bridge -- --ignored --nocapture
+```
+
+This uses a separate named pipe and leaves the installed Pier and Docker
+context alone. The tests create temporary containers with networking disabled
+and never pull images. They check attached commands, piped stdin, output
+after EOF and exit codes. Running `node --test tests/bridge.test.mjs` with
+`PIER_TEST_IMAGE` set tests the installed Pier instead.
+
+To run all ignored tests, use a disposable distribution that also has
+`pgrep` and keep both variables set. Run in a separate test process.
 
 ```powershell
 cargo test --lib --locked --manifest-path src-tauri/Cargo.toml -- --ignored --test-threads=1

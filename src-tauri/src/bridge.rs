@@ -17,7 +17,7 @@ fn create_pipe(name: &str, first: bool) -> std::io::Result<tokio::net::windows::
     use std::io::Error;
     use std::mem::{size_of, size_of_val};
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-    use tokio::net::windows::named_pipe::ServerOptions;
+    use tokio::net::windows::named_pipe::{PipeMode, ServerOptions};
     use windows_sys::Win32::{
         Foundation::GENERIC_ALL,
         Security::{
@@ -60,6 +60,8 @@ fn create_pipe(name: &str, first: bool) -> std::io::Result<tokio::net::windows::
             bInheritHandle: 0,
         };
         ServerOptions::new()
+            // docker.exe only signals CloseWrite on message-type pipes.
+            .pipe_mode(PipeMode::Message)
             .first_pipe_instance(first)
             .reject_remote_clients(true)
             .create_with_security_attributes_raw(name, std::ptr::from_mut(&mut attrs).cast())
@@ -68,10 +70,15 @@ fn create_pipe(name: &str, first: bool) -> std::io::Result<tokio::net::windows::
 
 #[cfg(windows)]
 pub async fn run(engine: Arc<Engine>) {
-    let mut server = match create_pipe(PIPE_NAME, true) {
+    serve(engine, PIPE_NAME).await;
+}
+
+#[cfg(windows)]
+async fn serve(engine: Arc<Engine>, name: &str) {
+    let mut server = match create_pipe(name, true) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("bridge: could not create {PIPE_NAME}: {e}");
+            eprintln!("bridge: could not create {name}: {e}");
             return;
         }
     };
@@ -82,7 +89,7 @@ pub async fn run(engine: Arc<Engine>) {
             continue;
         }
         let client = server;
-        server = match create_pipe(PIPE_NAME, false) {
+        server = match create_pipe(name, false) {
             Ok(s) => s,
             Err(e) => {
                 eprintln!("bridge: could not re-create pipe: {e}");
@@ -116,21 +123,102 @@ pub async fn run(engine: Arc<Engine>) {
 #[cfg(windows)]
 async fn relay(distro: &str, client: tokio::net::windows::named_pipe::NamedPipeServer) {
     let Ok(mut relay) = crate::wsl::bridge_relay(distro) else { return };
-    let (Some(mut from_engine), Some(mut to_engine)) = (relay.stdout.take(), relay.stdin.take()) else {
+    let (Some(from_engine), Some(to_engine)) = (relay.stdout.take(), relay.stdin.take()) else {
         return;
     };
-    let (mut from_client, mut to_client) = tokio::io::split(client);
-    // Named pipes have no half-close, so the connection is over as soon as
-    // either side is.
-    tokio::select! {
-        _ = tokio::io::copy(&mut from_client, &mut to_engine) => {}
-        _ = tokio::io::copy(&mut from_engine, &mut to_client) => {}
-    }
+    forward(client, from_engine, to_engine).await;
     drop(relay); // ends wsl.exe and its helper, so nothing is left holding the distro
+}
+
+#[cfg(windows)]
+async fn forward(
+    client: tokio::net::windows::named_pipe::NamedPipeServer,
+    mut from_engine: impl tokio::io::AsyncRead + Unpin,
+    mut to_engine: impl tokio::io::AsyncWrite + Unpin,
+) {
+    use tokio::io::{copy, AsyncReadExt};
+
+    let (mut from_client, mut to_client) = tokio::io::split(client);
+    tokio::select! {
+        _ = async {
+            if copy(&mut from_client, &mut to_engine).await.is_ok() {
+                // go-winio sends a zero-length message for CloseWrite. Close
+                // only stdin so the engine can still send its final output.
+                drop(to_engine);
+                // A disconnected client also reads as EOF. A second read
+                // completes immediately then, or waits for a later disconnect
+                // so cancelling a quiet stream still releases the WSL relay.
+                let _ = from_client.read_u8().await;
+            }
+        } => {}
+        _ = copy(&mut from_engine, &mut to_client) => {}
+    }
 }
 
 #[cfg(not(windows))]
 pub async fn run(_engine: Arc<Engine>) {}
+
+/// Exercise the actual Windows pipe on CI without requiring WSL or Docker.
+#[cfg(all(test, windows))]
+#[tokio::test]
+async fn stdin_eof_keeps_output_open_until_the_client_disconnects() {
+    use tokio::io::{duplex, AsyncReadExt, AsyncWriteExt};
+    use tokio::net::windows::named_pipe::ClientOptions;
+
+    let name = format!(r"\\.\pipe\pier-eof-test-{}", std::process::id());
+    let server = create_pipe(&name, true).unwrap();
+    let mut client = ClientOptions::new().open(&name).unwrap();
+    server.connect().await.unwrap();
+    let (mut stdin, to_engine) = duplex(32);
+    let (from_engine, mut stdout) = duplex(32);
+    let relay = tokio::spawn(forward(server, from_engine, to_engine));
+
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        client.write_all(b"hi").await.unwrap();
+        // A single empty WriteFile, just like go-winio's CloseWrite.
+        assert_eq!(client.write(&[]).await.unwrap(), 0);
+        let mut received = Vec::new();
+        stdin.read_to_end(&mut received).await.unwrap();
+        assert_eq!(received, b"hi");
+        stdout.write_u8(42).await.unwrap();
+        assert_eq!(client.read_u8().await.unwrap(), 42);
+        drop(client);
+        relay.await.unwrap();
+    })
+    .await
+    .expect("stdin EOF or client disconnect was lost");
+}
+
+/// Run the Windows CLI against this checkout, even if Pier is already running.
+#[cfg(all(test, windows))]
+#[tokio::test]
+#[ignore = "needs PIER_TEST_DISTRO and a local Alpine image in PIER_TEST_IMAGE"]
+async fn real_docker_bridge() {
+    let distro = std::env::var("PIER_TEST_DISTRO").expect("set PIER_TEST_DISTRO");
+    let image = std::env::var("PIER_TEST_IMAGE").expect("set PIER_TEST_IMAGE");
+    assert!(!distro.is_empty() && !image.is_empty());
+    let engine = Arc::new(Engine::new(Some(distro)));
+    let pipe = format!("pier-docker-test-{}", std::process::id());
+    let name = format!(r"\\.\pipe\{pipe}");
+    let mut tests = tokio::process::Command::new("node");
+    tests
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args(["--test", "../tests/bridge.test.mjs"])
+        .env("PIER_TEST_PIPE", pipe)
+        .kill_on_drop(true);
+    tokio::select! {
+        biased;
+        _ = serve(engine.clone(), &name) => panic!("bridge stopped"),
+        result = tests.status() => assert!(result.unwrap().success()),
+    }
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while engine.connections() != 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("bridge still has live connections");
+}
 
 #[cfg(all(test, windows))]
 #[tokio::test]

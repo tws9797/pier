@@ -58,6 +58,10 @@ Things worth knowing:
   Docker can close its output while the client still has stdin open.
   The relay must forward that EOF so `docker exec` and `docker run` can
   return. OpenBSD `nc -N` can keep waiting for stdin in this case.
+- For piped input to `docker exec -i` and `docker run -i`, the Windows
+  CLI signals the end of stdin with a zero-length message on a message-type
+  pipe. Pier closes the WSL relay's stdin and continues forwarding output
+  until Docker finishes or the client disconnects.
 - UI requests try `nc` with Unix socket support (netcat-openbsd), then
   `socat`, `docker system dial-stdio`, and finally `python3`. The pipe
   uses the same fallback order when the Docker CLI is absent.
@@ -107,5 +111,3 @@ Things worth knowing:
 - Stop does not stop containerd (about 75 MB with no containers, for as
   long as the distro stays up).
 - `name.pier.local` domains with HTTPS
-- `docker run -i` with piped stdin through the bridge (named pipes have no
-  half-close. Docker's own pipe uses a zero-byte-write convention for it.)
