@@ -67,6 +67,17 @@ divider to resize. A Compose group's start and stop buttons affect the
 matching rows while a filter is active. Clear the filter to target the
 whole project.
 
+In the same window, Pier remembers the filter, open panel and log search
+separately for each distro. Restarting Docker or switching back restores
+the panel only when the original container ID still exists. A replacement
+container with the same name will not open automatically. A hidden Inspect
+value must be revealed again. Closing the window clears the session.
+
+If a log or details request fails, choose **Retry logs** or **Retry inspect**
+in the panel. Reconnecting requests a fresh log tail. If WSL cannot answer
+a refresh, check the last known distro and use **Try again** before making
+changes. Finish or cancel active image pulls before installing a Pier update.
+
 ## Use the Windows Docker CLI
 
 If you already have `docker.exe` on PATH, you can check the bridge from

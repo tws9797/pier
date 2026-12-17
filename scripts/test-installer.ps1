@@ -166,3 +166,21 @@ if (((Get-FileHash $config, $note).Hash -join ',') -ne $saved) {
     throw 'Default uninstall removed user settings or previous Docker context'
 }
 Write-Output 'Verified default uninstall retained user data'
+
+if ($env:GITHUB_REF -eq 'refs/heads/test/0.3.0') {
+    $baseline = Join-Path $env:RUNNER_TEMP 'pier-baseline/src-tauri/target/candidate/Pier_0.2.0_x64-setup.exe'
+    Invoke-PierSetup $baseline '/S /NS'
+    Assert-PierInstalled '0.2.0'
+    # Exercise the other upgrade path, including an opt-in preference
+    # and the safety prompt for a previously missing target.
+    '{"distro":"Pier Test","keepRunning":true,"requireChoice":true,"autoCheckUpdates":true}' |
+        Set-Content -LiteralPath $config -NoNewline
+    $saved = (Get-FileHash $config, $note).Hash -join ','
+    Invoke-PierSetup $candidate '/S /NS /UPDATE'
+    Assert-PierInstalled $version
+    if (((Get-FileHash $config, $note).Hash -join ',') -ne $saved) {
+        throw 'Upgrade from 0.2.0 changed the selected distro, preferences or context record'
+    }
+    Write-Output 'Verified upgrade from 0.2.0 with opt-in and missing target preserved'
+    Uninstall-PierTestCopy
+}

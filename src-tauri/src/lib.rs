@@ -445,6 +445,14 @@ mod tests {
     }
 
     #[test]
+    fn a_log_interruption_cannot_be_mistaken_for_a_batch_to_confirm() {
+        assert_eq!(json!(LogEvent::Batch(LogBatch { seq: 2, text: "line".into() })),
+            json!({"seq": 2, "text": "line"}));
+        assert_eq!(json!(LogEvent::Interrupted { error: "connection lost" }),
+            json!({"error": "connection lost"}));
+    }
+
+    #[test]
     fn update_checks_need_consent_or_an_explicit_request() {
         for json in [json!({}), json!({"distro": "Ubuntu", "keepRunning": true})] {
             let prefs: Preferences = serde_json::from_value(json).unwrap();
@@ -530,7 +538,9 @@ async fn probe(state: &AppState, rescan: bool) -> Result<Status, String> {
         Some((at, list)) if !rescan && at.elapsed() < DISTROS_TTL => list.clone(),
         _ => {
             // On failure keep the active engine and report the error. Never
-            // pass a guessed empty list to reconcile.
+            // pass a guessed empty list to reconcile. Invalidate the cache
+            // so the next poll really retries a failed manual refresh.
+            *cached = None;
             let list = wsl::distros().await?;
             *cached = Some((Instant::now(), list.clone()));
             list
@@ -547,7 +557,7 @@ async fn probe(state: &AppState, rescan: bool) -> Result<Status, String> {
     let mut distro_running = false;
     let mut engine_running = false;
     let mut version = None;
-    // False when WSL would not say whether the distro is running.
+    // Only confirmed answers can change the engine's keep-alive.
     let mut known = true;
     if let Some(d) = &distro {
         if engine.events_live.load(Ordering::Relaxed) {
@@ -555,12 +565,10 @@ async fn probe(state: &AppState, rescan: bool) -> Result<Status, String> {
             engine_running = true;
             version = state.version.lock().unwrap().clone();
         } else {
-            match wsl::running().await {
-                Ok(running) => distro_running = running.contains(d),
-                // WSL could not say. That is not "stopped": show the engine as
-                // not running for now, but record nothing and ask again later.
-                Err(_) => known = false,
-            }
+            // Leave the last known status on screen if WSL cannot answer.
+            // Reporting "stopped" would discard the active view and offer
+            // to start an engine which may already be serving containers.
+            distro_running = wsl::running().await?.contains(d);
             // No probe while the engine is being stopped, or if it changed
             // hands while WSL was answering: by the time the probe ran the
             // distro may have been shut down, and its relay would boot it.
@@ -778,7 +786,7 @@ async fn stream_logs(
     distro: String,
     id: String,
     tail: u32,
-    on_chunk: Channel<LogBatch>,
+    on_chunk: Channel<LogEvent>,
 ) -> Result<u32, String> {
     if !valid_id(&id) {
         return Err("Invalid container id".into());
@@ -793,7 +801,8 @@ async fn stream_logs(
     state.engine.require(&distro)?;
     state.engine.allows(&distro)?;
     let path = format!("/containers/{id}/logs?stdout=1&stderr=1&follow=1&tail={tail}");
-    let reply = docker::send(&distro, Method::GET, &path, None).await?;
+    let reply = tokio::time::timeout(Duration::from_secs(20), docker::send(&distro, Method::GET, &path, None))
+        .await.map_err(|_| "Docker took too long to open the log stream")??;
     if !reply.response.status().is_success() {
         return Err(format!("Docker returned HTTP {}", reply.response.status()));
     }
@@ -817,18 +826,26 @@ async fn stream_logs(
         // WebView, however fast the container logs and however long the
         // window does not draw.
         let mut outbox = LogOutbox::default();
+        let mut interrupted = false;
         let mut flush = tokio::time::interval(Duration::from_millis(50));
         flush.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             tokio::select! {
                 frame = body.frame() => {
-                    let Some(Ok(frame)) = frame else { break };
+                    let frame = match frame {
+                        Some(Ok(frame)) => frame,
+                        Some(Err(_)) => {
+                            interrupted = true;
+                            break;
+                        }
+                        None => break,
+                    };
                     let Some(data) = frame.data_ref() else { continue };
                     outbox.push(&decoder.push(data));
                 }
                 _ = flush.tick() => {
                     if let Some(batch) = outbox.take() {
-                        if on_chunk.send(batch).is_err() {
+                        if on_chunk.send(LogEvent::Batch(batch)).is_err() {
                             return; // the window is gone
                         }
                     }
@@ -838,7 +855,10 @@ async fn stream_logs(
         }
         // The container stopped: what is left is its last words, send them.
         if let Some(batch) = outbox.drain() {
-            let _ = on_chunk.send(batch);
+            let _ = on_chunk.send(LogEvent::Batch(batch));
+        }
+        if interrupted {
+            let _ = on_chunk.send(LogEvent::Interrupted { error: "The Docker log stream was interrupted." });
         }
     });
 
@@ -950,8 +970,8 @@ async fn update_check(app: AppHandle, state: State<'_, AppState>, fresh: bool) -
 /// Installs the newer release. Pier closes for it and is started again by
 /// the installer.
 #[tauri::command]
-async fn update_install(app: AppHandle) -> Result<(), String> {
-    update::install(&app).await
+async fn update_install(app: AppHandle, version: String) -> Result<(), String> {
+    update::install(&app, &version).await
 }
 
 /// How much memory WSL may use (`.wslconfig`), and how much the PC has.
@@ -1004,6 +1024,13 @@ struct LogAck {
 struct LogBatch {
     seq: u64,
     text: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(untagged)]
+enum LogEvent {
+    Batch(LogBatch),
+    Interrupted { error: &'static str },
 }
 
 /// Log text waiting to go to the UI. One batch is out at a time; text that

@@ -2,9 +2,10 @@ import { Activity, useCallback, useEffect, useRef, useState } from "react";
 import * as api from "./api";
 import type { Container, Image, Status, Volume } from "./api";
 import { Containers } from "./Containers";
+import type { ContainerView } from "./containerView";
 import { Images, Volumes } from "./Lists";
 import { usePullDraft } from "./Pull";
-import { Settings } from "./Settings";
+import { Settings, Updates, type UpdateAction } from "./Settings";
 import { EngineSetup } from "./EngineSetup";
 import { isActive, stopWarning } from "./engineStop";
 import { Empty, ErrorBoundary, Icon, WindowChrome } from "./ui";
@@ -64,6 +65,7 @@ export default function App() {
   const [view, setView] = useState<View>("containers");
   const [status, setStatus] = useState<Status | null>(null);
   const [loaded, setLoaded] = useState<Loaded>(NOTHING);
+  const [containerViews] = useState(() => new Map<string, ContainerView>());
   // Keep in-flight controls locked even if the user leaves the list and returns.
   const [pending, setPending] = useState<Set<string>>(new Set());
   const [removals, setRemovals] = useState<Set<string>>(new Set());
@@ -110,6 +112,9 @@ export default function App() {
           rescan.current = false;
           await api.getStatus(fresh).then((s) => {
             setStatus(s);
+            for (const name of containerViews.keys()) {
+              if (!s.distros.includes(name) || s.missingDistro === name) containerViews.delete(name);
+            }
             if (s.engineRunning || s.distro !== distroNow.current) setStartFailure(null);
             setStatusError(null);
             if (!s.engineRunning || s.distro !== distroNow.current) setLoaded(NOTHING);
@@ -121,7 +126,7 @@ export default function App() {
     })();
     statusRun.current = run;
     return run.done;
-  }, []);
+  }, [containerViews]);
 
   // One request per list at a time. A refresh asked for while one is running
   // is folded into a single follow-up run, so slow answers cannot pile up.
@@ -185,6 +190,11 @@ export default function App() {
 
   // Wait for the saved preference. Status polling must not repeat a check.
   const [update, setUpdate] = useState<api.UpdateInfo | null>(null);
+  // A check or install outlives the Settings page. A second visit must
+  // show the same operation, including its failure if it finished offline.
+  const [updateAction, setUpdateAction] = useState<UpdateAction>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const installing = updateAction === "installing";
   const manualUpdate = useRef(0);
   useEffect(() => {
     if (!status?.autoCheckUpdates) return;
@@ -408,19 +418,19 @@ export default function App() {
           <div className="muted engine-distro" title={distro ?? undefined}>
             {status ? distro ?? (status.distros.length ? "Choose a distro" : "No WSL 2 distro") : ""}
           </div>
-          <button className="btn block" disabled={!status?.distro || busy !== null || waking} onClick={() => toggleEngine()}>
+          <button className="btn block" disabled={!status?.distro || busy !== null || waking || installing} onClick={() => toggleEngine()}>
             {up ? "Stop engine" : "Start engine"}
           </button>
         </div>
       </aside>
 
-      <main className="main" inert={busy === "checking" || busy === "stopping" || busy === "switching"}>
+      <main className="main" inert={busy === "checking" || busy === "stopping" || busy === "switching" || installing}>
         {/* Retain the filter, selected row, tab and search, but release the
             stream, stats and keyboard listeners while the list is away. */}
         {up && distro && current.containers && (
           <Activity mode={view === "containers" ? "visible" : "hidden"} key={distro}>
             <ErrorBoundary>
-              <Containers distro={distro} containers={containers} pending={pending} act={act} onError={setError}
+              <Containers distro={distro} views={containerViews} containers={containers} pending={pending} act={act} onError={setError}
                 onImages={() => setView("images")} onSettings={() => setView("settings")} />
             </ErrorBoundary>
           </Activity>
@@ -432,11 +442,14 @@ export default function App() {
           <Settings
             status={status}
             {...picker}
-            update={update}
-            onUpdate={(result) => {
-              manualUpdate.current++;
-              setUpdate(result);
-            }}
+            updates={<Updates status={status} update={update} busy={updateAction}
+              working={!!busy || !!pending.size || !!removals.size}
+              error={updateError} onError={setUpdateError} onChanged={refreshStatus}
+              setBusy={(action) => {
+                if (action) manualUpdate.current++;
+                setUpdateAction(action);
+              }}
+              onUpdate={setUpdate} />}
             onChanged={refreshStatus}
             onShutdown={shutdownDistro}
             onError={setError}
@@ -459,18 +472,21 @@ export default function App() {
         </ErrorBoundary>
       </main>
 
+      {installing && <div role="status" className="toast">Installing Pier {update?.available}… Pier will restart when ready.</div>}
       {request && request.distro === distro && (
         <StopDialog request={request} cancel={() => setRequest(null)} confirm={() => stop(request.distro, request.shutdown)} />
       )}
-      {staleList && !error && !statusError && (
+      {staleList && !error && !statusError && !installing && (
         <div className="toast" role="alert">
           Showing the last known {staleList}. {current.errors[staleList]}{" "}
           <button className="btn small" onClick={() => refresh(staleList)}>Try again</button>
         </div>
       )}
-      {(error || (status && statusError)) && (
+      {!installing && (error || (status && statusError)) && (
         <div className="toast" role="alert" onClick={() => setError(null)}>
-          {error ?? `Could not refresh WSL status: ${statusError}`}
+          {error ?? <>Showing the last known WSL status. {statusError}{" "}
+            <button className="btn small" disabled={!!busy} onClick={refreshDistros}>Try again</button>
+          </>}
         </div>
       )}
     </div>

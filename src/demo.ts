@@ -4,6 +4,9 @@ import type { Container, DockerContext, Image, Pull, PullProgress, Status, Updat
 const ubuntu = "Ubuntu-22.04";
 // Browser-only setup cases. The normal preview still opens on a populated engine.
 const setup = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("setup");
+// One failure per operation. The same control can then exercise recovery.
+const simulate = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("fault") === "once";
+const failures = new Set(simulate ? ["inspect", "logs", "update", "status"] : []);
 let selected = setup === "missing" ? "Debian" : setup ? "" : ubuntu;
 let discovered = setup !== "empty" && setup !== "unavailable";
 const engines = new Map([ubuntu, "Debian"].map((name) => [name, { up: true, running: true, images: [] as Image[] }]));
@@ -63,6 +66,7 @@ const wait = <T>(v: T) => new Promise<T>((r) => setTimeout(() => r(v), 120));
 export const ok = () => wait(undefined);
 
 export const status = (rescan = false): Promise<Status> => {
+  if (rescan && failures.delete("status")) return Promise.reject("Could not refresh the WSL distro list.");
   if (rescan) discovered = true;
   if (!discovered && setup === "unavailable") return Promise.reject("wsl.exe did not answer in time");
   const engine = engines.get(selected);
@@ -155,6 +159,7 @@ export function docker(distro: string, method: string, path: string): Promise<un
   }
   const inspected = path.match(/^\/containers\/([^/?]+)\/json$/);
   if (inspected) {
+    if (failures.delete("inspect")) return Promise.reject("Docker did not return container details.");
     const c = containers.find((x) => x.Id === inspected[1]);
     return c ? wait(inspect(c)) : Promise.reject("No such container");
   }
@@ -291,11 +296,15 @@ export const setDockerContext = (pier: boolean) => {
 };
 
 /** A newer version is on offer; "installing" it takes a moment and then it is the current one. */
-let update: UpdateInfo = { current: "0.2.0", available: "0.2.1", notes: "Sample update." };
-export const checkUpdate = () => new Promise<UpdateInfo>((r) => setTimeout(() => r(update), 600));
-export const installUpdate = () =>
-  new Promise<UpdateInfo>((r) =>
+let update: UpdateInfo = { current: "0.3.0", available: "0.3.1", notes: "Sample update." };
+export const checkUpdate = () => new Promise<UpdateInfo>((resolve, reject) => setTimeout(() => {
+  if (failures.delete("update")) reject("Could not reach the update service.");
+  else resolve(update);
+}, 600));
+export const installUpdate = (version: string) =>
+  new Promise<UpdateInfo>((r, reject) =>
     setTimeout(() => {
+      if (version !== update.available) return reject("The available version changed. Check for updates again.");
       update = { current: update.available ?? update.current, available: null, notes: null };
       r(update);
     }, 1500),
@@ -309,6 +318,7 @@ export const setWslMemory = (gb: number | null) => {
 };
 
 export function followLogs(onText: (t: string) => void) {
+  if (failures.delete("logs")) throw new Error("Docker could not open the log stream.");
   const lines = [
     '172.18.0.1 - - "GET /health HTTP/1.1" 200 2',
     "[info] worker 12 accepted connection",

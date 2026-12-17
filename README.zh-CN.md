@@ -31,6 +31,10 @@ docker run --rm alpine:3.21 sh -c 'echo "Hello from Pier" && sleep 120'
 
 ## 排查问题
 
+同一窗口中，Pier 会为每个发行版分别记住筛选条件、容器详情页和日志查找词。切回发行版或重启引擎后，只有原容器 ID 仍存在时才恢复面板。离开 Inspect 后需要重新展开隐藏值。关闭窗口会清除这些查看记录。
+
+读取失败时点 **Retry logs** 或 **Retry inspect** 原地重试。WSL 无响应时，先核对上次的目标，点 **Try again** 重新检测。安装更新前，请等待镜像拉取完成或在 Images 取消拉取。
+
 - **Logs** 按 Ctrl+F 搜索，Enter 跳到上一处，Shift+Enter 跳到下一处。点分栏图标可将面板移到底部或右侧。
 - **Inspect** 查看端口、数据卷挂载、网络和环境变量。分享截图前请检查日志、环境变量及原始 JSON 中是否包含密钥。
 - **Volumes** 中的数据卷无法删除时，检查已停止容器的 **Inspect → Mounts**。停止容器仍会保留挂载关系。**Remove unused** 可能删除含有业务数据的命名卷，请先备份。

@@ -1,6 +1,6 @@
 [package]
 name = "pier"
-version = "0.2.0"
+version = "0.3.0"
 description = "A lightweight Docker manager for Windows + WSL2"
 authors = ["tws9797"]
 license = "MIT"

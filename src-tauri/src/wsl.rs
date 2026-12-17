@@ -504,26 +504,26 @@ async fn states() -> Option<Vec<(String, bool)>> {
 ///   docker-desktop  Stopped         2
 /// ```
 ///
-/// Returns `None` unless every row has a state this code knows, so a format
-/// it does not understand (a translated state, say) is never read as
-/// "nothing is running".
+/// Read the two trailing columns so a name can include spaces. Never
+/// interpret an unrecognized state or a truncated row as a stopped VM.
 fn parse_states(table: &str) -> Option<Vec<(String, bool)>> {
-    const NOT_RUNNING: [&str; 4] = ["Stopped", "Installing", "Uninstalling", "Converting"];
     let mut states = Vec::new();
     for row in table.lines().skip(1) {
         let row = row.trim().trim_start_matches('\u{feff}').trim_start_matches('*').trim();
         if row.is_empty() {
             continue;
         }
-        let mut columns = row.split_whitespace();
-        let (name, state) = (columns.next()?, columns.next()?);
-        if state == "Running" {
-            states.push((name.to_string(), true));
-        } else if NOT_RUNNING.contains(&state) {
-            states.push((name.to_string(), false));
-        } else {
+        let (leading, version) = row.rsplit_once(char::is_whitespace)?;
+        let (name, state) = leading.trim_end().rsplit_once(char::is_whitespace)?;
+        if name.trim().is_empty() || !matches!(version, "1" | "2") {
             return None;
         }
+        let running = match state {
+            "Running" | "正在运行" | "运行中" | "執行中" | "正在執行" => true,
+            "Stopped" | "Installing" | "Uninstalling" | "Converting" | "已停止" => false,
+            _ => return None,
+        };
+        states.push((name.trim_end().to_string(), running));
     }
     (!states.is_empty()).then_some(states)
 }
@@ -672,10 +672,20 @@ mod tests {
 
         // A state it does not know (translated, or new) means "cannot tell",
         // never "not running".
-        assert_eq!(parse_states("  NAME     STATE     VERSION\n* Ubuntu   已停止   2\n"), None);
+        assert_eq!(parse_states("  NAME     STATE     VERSION\n* Ubuntu   Unknown   2\n"), None);
+        assert_eq!(parse_states("NAME STATE VERSION\n* Ubuntu   Stopped\n"), None);
         // An error message instead of a table, or an empty table.
         assert_eq!(parse_states("The service cannot be started.\n"), None);
         assert_eq!(parse_states("  NAME     STATE     VERSION\n"), None);
+    }
+
+    #[test]
+    fn preserves_full_distro_names_in_localized_state_tables() {
+        let table = "名称 状态 版本\r\n* Dev Box   正在运行  2\r\n  Dev  已停止  2\r\n";
+        assert_eq!(parse_states(table), Some(vec![("Dev Box".into(), true), ("Dev".into(), false)]));
+        assert_eq!(parse_states("NAME STATE VERSION\n Team   West  Running  2\n"),
+            Some(vec![("Team   West".into(), true)]));
+        assert_eq!(parse_states("NAME STATE VERSION\n Dev Stopped 2\n Team Unrecognized 2"), None);
     }
 
     /// The real `wsl -l -v` on this machine must be readable.

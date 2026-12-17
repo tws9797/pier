@@ -3,6 +3,7 @@ import * as api from "./api";
 import type { Status } from "./api";
 import { Check } from "./ui";
 import { DistroPicker } from "./EngineSetup";
+import { usePulling } from "./Pull";
 
 /** Amounts offered as a limit, in GB; those the PC does not have are left out. */
 const LIMITS = [2, 4, 6, 8, 12, 16, 24, 32, 48, 64];
@@ -66,34 +67,41 @@ function MemoryLimit({ onError }: { onError: (e: string) => void }) {
   );
 }
 
-function Updates(props: {
+export function Updates(props: {
   status: Status;
   onChanged: () => void;
   update: api.UpdateInfo | null;
   onUpdate: (u: api.UpdateInfo) => void;
-  onError: (e: string) => void;
+  working: boolean;
+  busy: UpdateAction;
+  setBusy: (action: UpdateAction) => void;
+  error: string | null;
+  onError: (e: string | null) => void;
 }) {
-  const { update, onUpdate, onError, status } = props;
-  const [busy, setBusy] = useState<"checking" | "installing" | null>(null);
-  const [saving, setSaving] = useState(false);
+  const { update, onUpdate, onError, status, busy, setBusy } = props;
+  const pulling = usePulling();
   const toggleAutomatic = () => {
-    setSaving(true);
+    setBusy("saving");
+    onError(null);
     api.setAutoCheckUpdates(!status.autoCheckUpdates)
       .then(props.onChanged)
       .catch((e) => onError(api.errorText(e)))
-      .finally(() => setSaving(false));
+      .finally(() => setBusy(null));
   };
   const check = () => {
     setBusy("checking");
+    onError(null);
     api
       .checkUpdate(true)
       .then(onUpdate, (e) => onError(api.errorText(e)))
       .finally(() => setBusy(null));
   };
   const install = () => {
+    if (!update?.available || busy || pulling || props.working) return;
     setBusy("installing");
+    onError(null);
     // The desktop installer closes Pier. The browser preview stays open.
-    api.installUpdate()
+    api.installUpdate(update.available)
       .then((result) => { if (result) onUpdate(result); })
       .catch((e) => onError(api.errorText(e)))
       .finally(() => setBusy(null));
@@ -103,7 +111,7 @@ function Updates(props: {
       <h2>Updates</h2>
       <label className="option">
         <Check label="Check for updates automatically" checked={status.autoCheckUpdates}
-          disabled={saving || busy !== null} onChange={toggleAutomatic} />
+          disabled={busy !== null} onChange={toggleAutomatic} />
         <span>Check for updates automatically</span>
       </label>
       <p className="muted">
@@ -114,14 +122,19 @@ function Updates(props: {
         This is Pier {update?.current ?? status.appVersion}.{" "}
         {update?.available ? `Version ${update.available} is available.` : update && "It is the newest version."}
       </p>
-      <button className="btn" disabled={busy !== null || saving} onClick={check}>
+      {props.error && <p className="setup-warning" role="alert">{props.error}</p>}
+      <button className="btn" disabled={busy !== null} onClick={check}>
         {busy === "checking" ? "Looking…" : "Look for updates now"}
       </button>
       {update?.available && (
         <>
-          <button className="btn primary" disabled={busy !== null} onClick={install}>
+          <button className="btn primary" disabled={busy !== null || pulling || props.working} onClick={install}>
             {busy === "installing" ? "Installing…" : `Install ${update.available} and restart`}
           </button>
+          {(pulling || props.working) && <p className="note" role="status">
+            {pulling ? "Wait for the image pull to finish or cancel it in Images before updating." :
+              "Wait for the current Docker operation to finish before updating."}
+          </p>}
           <p className="muted note">
             Pier closes while the update installs and starts again afterwards. If only Pier is keeping the distro awake,
             WSL may shut it down in the meantime, which stops running containers.
@@ -132,10 +145,11 @@ function Updates(props: {
   );
 }
 
+export type UpdateAction = "checking" | "installing" | "saving" | null;
+
 export function Settings(props: {
   status: Status | null;
-  update: api.UpdateInfo | null;
-  onUpdate: (u: api.UpdateInfo) => void;
+  updates: React.ReactNode;
   onChanged: () => void;
   busy: boolean;
   refreshing: boolean;
@@ -287,7 +301,7 @@ export function Settings(props: {
           </button>
         </section>
 
-        <Updates status={status} onChanged={props.onChanged} update={props.update} onUpdate={props.onUpdate} onError={onError} />
+        {props.updates}
       </div>
     </div>
   );

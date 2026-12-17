@@ -209,6 +209,7 @@ export async function followLogs(
   distro: string,
   id: string,
   onText: (text: string, done: () => void) => void,
+  onError: (message: string) => void,
   tail = 500,
 ) {
   if (!live) return demo.followLogs((text) => onText(text, () => {}));
@@ -220,8 +221,11 @@ export async function followLogs(
     if (streamId === undefined) owed = seq;
     else void invoke("ack_logs", { streamId, seq });
   };
-  const onChunk = new Channel<{ seq: number; text: string }>();
-  onChunk.onmessage = (batch) => onText(batch.text, () => confirm(batch.seq));
+  const onChunk = new Channel<{ seq: number; text: string } | { error: string }>();
+  onChunk.onmessage = (batch) => {
+    if ("error" in batch) onError(batch.error);
+    else onText(batch.text, () => confirm(batch.seq));
+  };
   streamId = await invoke<number>("stream_logs", { window: windowNumber, distro, id, tail, onChunk });
   if (owed !== undefined) confirm(owed);
   return () => void invoke("stop_stream", { streamId });
@@ -300,7 +304,8 @@ export interface UpdateInfo {
 export const checkUpdate = (fresh = false) =>
   live ? invoke<UpdateInfo>("update_check", { fresh }) : demo.checkUpdate();
 /** Downloads and installs the newer version. Pier closes and is started again. */
-export const installUpdate = () => (live ? invoke<void>("update_install") : demo.installUpdate());
+export const installUpdate = (version: string) =>
+  live ? invoke<void>("update_install", { version }) : demo.installUpdate(version);
 
 /** The memory limit of WSL (all distros share it), from `.wslconfig`. */
 export interface WslMemory {

@@ -34,6 +34,7 @@ export function Inspect({ distro, id, state: rowState }: { distro: string; id: s
   const [info, setInfo] = useState<api.Inspect | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [revealed, setRevealed] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
 
   // React Activity preserves state when navigating away. Re-mask on hide
   // and when switching windows, even if this container stays selected.
@@ -67,7 +68,11 @@ export function Inspect({ distro, id, state: rowState }: { distro: string; id: s
       const request = ++latest;
       return api.inspectContainer(distro, id).then(
         (i) => request === latest && (setInfo(i), setError(null)),
-        (e) => request === latest && setError(api.errorText(e)),
+        (e) => {
+          if (request !== latest) return;
+          setRevealed(null);
+          setError(api.errorText(e));
+        },
       );
     };
     load();
@@ -77,9 +82,20 @@ export function Inspect({ distro, id, state: rowState }: { distro: string; id: s
       latest++;
       off();
     };
-  }, [distro, id, rowState]);
+  }, [distro, id, rowState, retry]);
 
-  if (error) return <div className="inspect muted">{error}</div>;
+  if (error) return (
+    <div className="inspect">
+      <div className="read-error" role="alert">
+        <span>{error}</span>
+        <button className="btn small" onClick={() => {
+          setInfo(null);
+          setError(null);
+          setRetry((n) => n + 1);
+        }}>Retry inspect</button>
+      </div>
+    </div>
+  );
   if (!info) return <div className="inspect muted">Loading…</div>;
 
   const state = info.State ?? {};

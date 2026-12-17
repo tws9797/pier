@@ -1,6 +1,6 @@
 # Building Pier for Windows
 
-[Code signing policy](../README.md#code-signing-policy) · [CI runs](https://github.com/tws9797/pier/actions/workflows/ci.yml) · [Release notes for 0.1.12](releases/0.1.12.md)
+[Code signing policy](../README.md#code-signing-policy) · [CI runs](https://github.com/tws9797/pier/actions/workflows/ci.yml) · [Release notes for 0.3.0](releases/0.3.0.md)
 
 Use PowerShell 7, Node.js 24, stable Rust for Windows x64 MSVC and Visual
 Studio Build Tools with the C++ desktop workload. Run commands at the
@@ -40,6 +40,14 @@ To review the production UI with sample data, run
 8. In **Settings → Updates**, confirm automatic checks start off. Check
    once and verify the switch stays off. Reload the preview, enable the
    switch and confirm the sample update appears without installing it.
+9. Filter to one Compose service, search Logs, open Inspect and restart
+   the sample engine. Check the filter and action scope, tab and search.
+   Switch to Debian and back. Check the other distro has its own view.
+10. Append `?fault=once` in preview to fail the first log, Inspect,
+    manual distro refresh and update check. Retry each without closing
+    the panel. Start an image pull and verify the update install button
+    stays disabled until the pull finishes or is cancelled. Leave Settings
+    during a simulated install and return to verify progress.
 
 The preview simulates the engine, Windows CLI settings and updates. For
 the ignored Rust tests, set `PIER_TEST_DISTRO` to a running, disposable WSL
@@ -77,6 +85,10 @@ traffic. The candidate must make no direct outbound connections on clean
 launch, after upgrade or at tray startup. WebView2 and other child process
 counts are reported separately. This does not install a live update or
 require a running Docker engine.
+
+The `test/0.3.0` branch also builds the 0.2.0 baseline from commit
+`fb201fe`. It checks the 0.2.0 → 0.3.0 upgrade with an explicit update
+opt-in and a missing target saved in the profile. Both must be preserved.
 
 Download the **Pier-windows-x64-unsigned-…** artifact from the matching
 commit's run within 14 days. Extract it, then compare the hash of the

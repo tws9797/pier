@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { restoreView, selectContainer, type ContainerView } from "./containerView";
 import * as api from "./api";
 import type { Container } from "./api";
 import { isActive as isUp } from "./engineStop";
@@ -73,6 +74,7 @@ const percent = (n: number) => (n >= 100 ? n.toFixed(0) : n.toFixed(1)) + "%";
 
 export function Containers(props: {
   distro: string;
+  views: Map<string, ContainerView>;
   onImages: () => void;
   onSettings: () => void;
   containers: Container[];
@@ -82,8 +84,12 @@ export function Containers(props: {
 }) {
   // `distro` is the one these rows were loaded from; every action names it.
   const { distro, containers, pending, act } = props;
-  const [query, setQuery] = useState("");
-  const [selected, setSelected] = useState<string | null>(null);
+  const { views } = props;
+  const [view, setView] = useState(() => restoreView(views.get(distro), containers));
+  const { query, panel } = view;
+  const selected = panel?.id ?? null;
+  const setSelected = (id: string | null) => setView((v) => selectContainer(v, id));
+  const setQuery = (query: string) => setView((v) => ({ ...v, query }));
   const [logsLayout, setLogsLayout] = useStored("pier.logs", DEFAULT_LOGS_LAYOUT);
 
   const groups = useMemo(() => {
@@ -101,6 +107,13 @@ export function Containers(props: {
   }, [containers, query]);
 
   const selectedContainer = containers.find((c) => c.Id === selected);
+  useLayoutEffect(() => {
+    if (view.panel && !selectedContainer) {
+      setView(selectContainer(view, null));
+    } else {
+      views.set(distro, view);
+    }
+  }, [distro, views, view, selectedContainer]);
 
   // The keyboard. Tab stops at one row, the arrow keys go from row to row,
   // Enter opens and closes the row's logs. Ctrl+F goes to the search in the
@@ -313,11 +326,13 @@ export function Containers(props: {
           })}
         </div>
 
-        {selectedContainer && (
+        {selectedContainer && panel && (
           <Logs
             key={selectedContainer.Id}
             distro={distro}
             id={selectedContainer.Id}
+            panel={panel}
+            onPanel={(panel) => setView((v) => v.panel?.id === panel.id ? { ...v, panel } : v)}
             state={selectedContainer.State}
             title={name(selectedContainer)}
             layout={logsLayout}

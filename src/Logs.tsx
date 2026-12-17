@@ -3,6 +3,7 @@ import { ansiReader, append, type Block } from "./ansi";
 import { logMatcher, rangesFor, searchable } from "./logSearch";
 import * as api from "./api";
 import { Inspect } from "./Inspect";
+import type { Panel } from "./containerView";
 import { IconButton } from "./ui";
 
 const MAX_CHARS = 400_000;
@@ -51,6 +52,8 @@ export function Logs(props: {
   /** The distro the container lives in. */
   distro: string;
   id: string;
+  panel: Panel;
+  onPanel: (panel: Panel) => void;
   state: string;
   title: string;
   layout: LogsLayout;
@@ -82,7 +85,9 @@ export function Logs(props: {
     dragged.current = null;
   };
   // What the pane shows. The log stream is only held while its tab is.
-  const [tab, setTab] = useState<"logs" | "inspect">("logs");
+  const { tab, find } = props.panel;
+  const setTab = (tab: Panel["tab"]) => props.onPanel({ ...props.panel, tab });
+  const setFind = (find: string) => props.onPanel({ ...props.panel, find });
   // The log, in blocks of lines made of runs in one colour each (see ansi.ts).
   const [blocks, setBlocks] = useState<Block[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -129,7 +134,7 @@ export function Logs(props: {
         confirm.push(done);
         incoming = clip(incoming + chunk);
         frame ||= requestAnimationFrame(paint);
-      })
+      }, (message) => { if (!cancelled) setError(message); })
       .then((s) => (cancelled ? s() : (stop = s)))
       .catch((e) => !cancelled && setError(api.errorText(e)));
     return () => {
@@ -156,7 +161,6 @@ export function Logs(props: {
   //
   // This comes after the effect above on purpose: with new output, the view
   // is first moved to the end and only then asked what is in it.
-  const [find, setFind] = useState("");
   const [found, setFound] = useState({ count: 0, at: -1 });
   const query = searchable(find);
   const match = useMemo(() => logMatcher(query), [query]);
@@ -242,7 +246,7 @@ export function Logs(props: {
     const now = new Map<number, Searched>();
     let count = 0;
     let newest: { block: number; i: number } | null = null;
-    if (el && query && tab === "logs" && !error) {
+    if (el && query && tab === "logs") {
       let prefix = 0;
       for (const block of blocks) {
         let entry = before.get(block.at);
@@ -375,6 +379,12 @@ export function Logs(props: {
         <IconButton icon="close" label="Close panel" onClick={onClose} />
       </header>
       {tab === "inspect" && <Inspect distro={distro} id={id} state={props.state} />}
+      {tab === "logs" && error && (
+        <div className="read-error" role="alert">
+          <span>{error}</span>
+          <button className="btn small" onClick={() => setRun((n) => n + 1)}>Retry logs</button>
+        </div>
+      )}
       <pre
         ref={box}
         hidden={tab !== "logs"}
@@ -386,8 +396,7 @@ export function Logs(props: {
           markSoon();
         }}
       >
-        {error ??
-          (blocks.length === 0 ? "No output yet." : blocks.map((block) => <LogBlock key={block.at} block={block} />))}
+        {blocks.length === 0 ? (error ? null : "No output yet.") : blocks.map((block) => <LogBlock key={block.at} block={block} />)}
       </pre>
     </div>
   );

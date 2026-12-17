@@ -73,12 +73,10 @@ const DOWNLOAD: Duration = Duration::from_secs(120);
 /// does (wsl.rs): in the first real run the installer died with Pier and the
 /// update stopped half way. `download` is the plugin's and is where the
 /// signature is checked.
-pub async fn install(app: &AppHandle) -> Result<(), String> {
-    // One at a time, whatever the window does: its button comes back when
-    // the Settings page is left and opened again, and a second run would
-    // write the installer the first is about to start.
+pub async fn install(app: &AppHandle, version: &str) -> Result<(), String> {
+    // One at a time, even if the window is closed and reopened.
     let _only = Installing::begin().ok_or("An update is already being installed")?;
-    download_and_start(app).await
+    download_and_start(app, version).await
 }
 
 /// Set while an update is being downloaded and its installer started.
@@ -100,7 +98,14 @@ impl Drop for Installing {
     }
 }
 
-async fn download_and_start(app: &AppHandle) -> Result<(), String> {
+fn confirm_version(requested: &str, available: &str) -> Result<(), String> {
+    if requested != available {
+        return Err("The available version changed. Check for updates again before installing.".into());
+    }
+    Ok(())
+}
+
+async fn download_and_start(app: &AppHandle, requested: &str) -> Result<(), String> {
     let update = app
         .updater_builder()
         .timeout(DOWNLOAD)
@@ -110,6 +115,7 @@ async fn download_and_start(app: &AppHandle) -> Result<(), String> {
         .await
         .map_err(|e| format!("Could not look for updates: {e}"))?
         .ok_or("There is no newer version to install")?;
+    confirm_version(requested, &update.version)?;
     let failed = |e: String| format!("Could not install {}: {e}", update.version);
     let bytes = update.download(|_, _| {}, || {}).await.map_err(|e| failed(e.to_string()))?;
     update.verify(&bytes).map_err(|e| failed(e.to_string()))?;
@@ -131,6 +137,13 @@ async fn download_and_start(app: &AppHandle) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_release_replaced_after_the_check_needs_another_click() {
+        assert!(confirm_version("0.3.1", "0.3.1").is_ok());
+        assert!(confirm_version("0.3.1", "0.3.2").is_err());
+        assert!(confirm_version("0.3.1", "0.3.1-rc.1").is_err());
+    }
 
     #[test]
     fn only_one_install_runs_at_a_time() {

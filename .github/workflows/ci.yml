@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, 'test/0.2.0']
+    branches: [main, 'test/0.2.0', 'test/0.3.0']
     tags: ['v*']
   pull_request:
   workflow_dispatch:
@@ -22,6 +22,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -45,13 +46,31 @@ jobs:
       - run: cargo test --lib --locked
         working-directory: src-tauri
 
+      # 0.2.0 is a test build, so build its exact source instead of relying
+      # on an unpublished release URL or a short-lived Actions artifact.
+      - name: Build the 0.2.0 upgrade baseline
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/test/0.3.0'
+        shell: pwsh
+        run: |
+          $baseline = Join-Path $env:RUNNER_TEMP 'pier-baseline'
+          New-Item -ItemType Directory -Path $baseline | Out-Null
+          git archive -o "$baseline/source.tar" fb201fe5ce7affac121d9cefb661036e39388415
+          if ($LASTEXITCODE) { throw "Missing 0.2.0 reference commit" }
+          tar -xf "$baseline/source.tar" -C $baseline
+          if ($LASTEXITCODE) { throw "Could not extract 0.2.0" }
+          $env:CARGO_TARGET_DIR = Join-Path $PWD 'src-tauri/target'
+          Set-Location $baseline
+          npm ci
+          if ($LASTEXITCODE) { throw "Unable to install 0.2.0 dependencies" }
+          ./scripts/build-candidate.ps1
+
       # Pull requests run the tests only. Never expose release keys or publish here.
       - name: Package Windows x64 installer
         if: github.event_name != 'pull_request'
         shell: pwsh
         run: ./scripts/build-candidate.ps1
 
-      - name: Test clean install, upgrade from 0.1.12 and uninstall
+      - name: Test Windows install, upgrades, startup and uninstall
         if: github.event_name != 'pull_request'
         shell: pwsh
         env:
