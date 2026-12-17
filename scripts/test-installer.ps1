@@ -92,6 +92,17 @@ function Test-PierNetwork([string]$Scenario, [switch]$Control, [switch]$TrayOnly
         if ($app.HasExited) { throw "Pier exited during $Scenario" }
         $tree = @{ [long]$app.Id = 'pier.exe' }
         $observed = @{}
+        $destinations = @{}
+        # Match only broad provider categories against the runner's existing
+        # DNS cache. A shared IP is a hint, not proof of a particular URL.
+        $providers = @{}
+        foreach ($record in (Get-DnsClientCache -ErrorAction SilentlyContinue)) {
+            if (!$record.Data) { continue }
+            switch -Regex ($record.Entry) {
+                '(^|\.)(github\.com|githubusercontent\.com)\.?$' { $providers[$record.Data] = 'GitHub' }
+                '(^|\.)(microsoft\.com|msedge\.net|windows\.com|bing\.com|msn\.com)\.?$' { $providers[$record.Data] = 'Microsoft' }
+            }
+        }
         $filter = @{ LogName = 'Security'; Id = 4688, 5156, 5157; StartTime = $start }
         # Walk creation events in order, including children that already
         # exited. Log only aggregate counts, never addresses or command lines.
@@ -112,6 +123,15 @@ function Test-PierNetwork([string]$Scenario, [switch]$Control, [switch]$TrayOnly
                 $image = $tree[$processId]
                 if ([IO.Path]::GetFileName($fields.Application) -ieq $image) {
                     $observed[$image] = 1 + [int]$observed[$image]
+                    $ip = [ipaddress]$fields.DestAddress
+                    if ($ip.IsIPv4MappedToIPv6) { $ip = $ip.MapToIPv4() }
+                    $scope = if ([ipaddress]::IsLoopback($ip)) { 'loopback' } else { 'non-loopback' }
+                    $provider = $providers[$ip.ToString()] ?? 'unknown'
+                    $transport = switch ($fields.Protocol) { '6' { 'TCP' } '17' { 'UDP' } default { 'other' } }
+                    $port = if ($fields.DestPort -in '80','443','53') { $fields.DestPort } else { 'other' }
+                    $action = if ($_.Id -eq 5156) { 'allowed' } else { 'blocked' }
+                    $key = "$image $scope $transport/$port $action DNS=$provider"
+                    $destinations[$key] = 1 + [int]$destinations[$key]
                 }
             }
         }
@@ -120,6 +140,7 @@ function Test-PierNetwork([string]$Scenario, [switch]$Control, [switch]$TrayOnly
         $other = [int]($observed.GetEnumerator() | Where-Object Key -notin @('pier.exe','msedgewebview2.exe') |
             Measure-Object Value -Sum).Sum
         Write-Output "$Scenario (20s) outbound events: Pier=$direct WebView2=$webview other children=$other"
+        foreach ($key in $destinations.Keys) { Write-Output "  $key events=$($destinations[$key])" }
         if (!$TrayOnly -and $tree.Values -notcontains 'msedgewebview2.exe') { throw 'WebView2 did not start' }
         if ($tree.Values -notcontains 'wsl.exe') { throw 'Pier did not reach the WSL status check' }
         if ($Control) {
