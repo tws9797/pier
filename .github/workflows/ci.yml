@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'test/0.2.0']
     tags: ['v*']
   pull_request:
   workflow_dispatch:
@@ -50,6 +50,14 @@ jobs:
         if: github.event_name != 'pull_request'
         shell: pwsh
         run: ./scripts/build-candidate.ps1
+
+      - name: Test clean install, upgrade from 0.1.12 and uninstall
+        if: github.event_name != 'pull_request'
+        shell: pwsh
+        env:
+          PIER_RUNNER: ${{ runner.environment }}
+        timeout-minutes: 8
+        run: ./scripts/test-installer.ps1
 
       - name: Upload unsigned test build
         if: github.event_name != 'pull_request'

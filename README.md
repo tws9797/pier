@@ -41,8 +41,9 @@ Windows tray and uses the WSL environment you already have.
 2. Download `Pier_<version>_x64-setup.exe` from
    [GitHub Releases](https://github.com/tws9797/pier/releases/latest).
    See the [signing policy](#code-signing-policy) before installing.
-3. Open **Settings → WSL distro** and check the selected distribution.
-   Choose **Start engine** if it's stopped.
+3. On first launch Pier selects a single eligible distro automatically.
+   If you have several, choose one. Check the name in the sidebar and
+   choose **Start engine** if needed. Use **Refresh distros** after setup.
 4. Open **Containers** and select a row to see its logs. If the list is
    empty, [try a public image](docs/guide.md#pull-your-first-image).
 

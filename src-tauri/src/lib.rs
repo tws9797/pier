@@ -16,18 +16,34 @@ use std::time::{Duration, Instant};
 
 use http_body_util::BodyExt;
 use hyper::Method;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::ipc::Channel;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
 
+#[derive(Default, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Selection {
+    distro: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    require_choice: bool,
+}
+
+impl Selection {
+    fn selected(name: &str) -> Self {
+        Self { distro: Some(name.into()), require_choice: false }
+    }
+}
+
 struct AppState {
     /// Engine state shared with the bridge, the event watcher and the idle monitor.
     engine: Arc<Engine>,
     version: Mutex<Option<String>>,
-    distros: Mutex<Option<(Instant, Vec<String>)>>,
+    distros: tokio::sync::Mutex<Option<(Instant, wsl::Distros)>>,
+    // Kept even if the selected distro disappears, including across restarts.
+    preferred: Mutex<Selection>,
     streams: Mutex<HashMap<u32, LogStream>>,
     next_stream: AtomicU32,
     /// Goes up each time the main window is destroyed.
@@ -44,9 +60,42 @@ struct AppState {
 impl AppState {
     /// Writes the settings to disk. A failure is returned, not swallowed: a
     /// setting that was not saved must not look saved.
-    fn save(&self) -> Result<(), String> {
-        let distro = self.engine.distro.lock().unwrap().clone();
-        write_config(&self.config_path, distro.as_deref(), self.engine.keeps_running())
+    fn choose(&self, name: String, installed: &[String]) -> Result<(), String> {
+        if !installed.contains(&name) {
+            return Err(format!("{name} is not an available WSL2 distro. Refresh the list and choose again."));
+        }
+        let mut preferred = self.preferred.lock().unwrap();
+        let new = Selection::selected(&name);
+        write_config(&self.config_path, &new, self.engine.keeps_running())?;
+        *preferred = new;
+        self.engine.select(name);
+        *self.version.lock().unwrap() = None;
+        Ok(())
+    }
+
+    /// On first run only a single eligible distro is unambiguous. Persist
+    /// even that choice so a later removal cannot silently retarget the CLI.
+    fn reconcile(&self, installed: &[String]) -> Result<Option<String>, String> {
+        let mut preferred = self.preferred.lock().unwrap();
+        if preferred.require_choice {
+            self.engine.reconcile(None);
+            return Ok(preferred.distro.clone());
+        }
+        if preferred.distro.as_ref().is_some_and(|name| !installed.contains(name)) {
+            // Persist the prompt. A newly registered distro can reuse the
+            // missing one's name, even after Pier itself has restarted.
+            self.engine.reconcile(None);
+            preferred.require_choice = true;
+            write_config(&self.config_path, &preferred, self.engine.keeps_running())?;
+            return Ok(preferred.distro.clone());
+        }
+        if preferred.distro.is_none() && installed.len() == 1 {
+            let new = Selection::selected(&installed[0]);
+            write_config(&self.config_path, &new, self.engine.keeps_running())?;
+            *preferred = new;
+        }
+        self.engine.reconcile(preferred.distro.clone());
+        Ok(None)
     }
 
     /// Keeps `task` (a log stream, a pull) as belonging to the window, so
@@ -102,13 +151,18 @@ impl AppState {
     }
 }
 
-fn write_config(path: &std::path::Path, distro: Option<&str>, keep_running: bool) -> Result<(), String> {
+fn write_config(path: &std::path::Path, selection: &Selection, keep_running: bool) -> Result<(), String> {
     let failed = |e: std::io::Error| format!("Could not save settings to {}: {e}", path.display());
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(failed)?;
     }
-    let config = json!({ "distro": distro, "keepRunning": keep_running });
-    std::fs::write(path, config.to_string()).map_err(failed)
+    let mut config = json!(selection);
+    config["keepRunning"] = json!(keep_running);
+    // An interrupted write must leave the last selected CLI target intact.
+    let tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or_else(|| std::path::Path::new("."))).map_err(failed)?;
+    std::fs::write(tmp.path(), config.to_string()).map_err(failed)?;
+    tmp.persist(path).map_err(|e| failed(e.error))?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -119,7 +173,8 @@ mod tests {
         AppState {
             engine: Arc::new(Engine::new(Some("test".into()))), // nothing here calls WSL
             version: Mutex::new(None),
-            distros: Mutex::new(None),
+            distros: tokio::sync::Mutex::new(None),
+            preferred: Mutex::new(Selection::selected("test")),
             streams: Mutex::new(HashMap::new()),
             next_stream: AtomicU32::new(1),
             window_epoch: AtomicU32::new(0),
@@ -335,18 +390,59 @@ mod tests {
     }
 
     #[test]
+    fn first_run_waits_for_a_choice_and_never_redirects_an_existing_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = state_with_a_window();
+        state.config_path = dir.path().join("config.json");
+        *state.preferred.lock().unwrap() = Selection::default();
+        let both = ["Ubuntu".to_string(), "Debian".to_string()];
+        assert_eq!(state.reconcile(&both).unwrap(), None);
+        assert!(state.engine.target().is_err());
+        assert!(!state.config_path.exists());
+        state.choose("Debian".into(), &both).unwrap();
+        assert_eq!(state.reconcile(&both[..1]).unwrap().as_deref(), Some("Debian"));
+        let saved = std::fs::read(&state.config_path).unwrap();
+        *state.preferred.lock().unwrap() = serde_json::from_slice(&saved).unwrap();
+        assert_eq!(state.reconcile(&both).unwrap().as_deref(), Some("Debian"));
+        assert!(state.engine.target().is_err());
+        assert!(state.choose("Debian".into(), &both[..1]).is_err());
+        assert!(state.engine.target().is_err());
+        assert_eq!(state.reconcile(&both[..1]).unwrap().as_deref(), Some("Debian"));
+        state.choose("Ubuntu".into(), &both[..1]).unwrap();
+        assert!(state.engine.require("Ubuntu").is_ok());
+        let saved: Value = serde_json::from_slice(&std::fs::read(&state.config_path).unwrap()).unwrap();
+        assert_eq!(saved["distro"], "Ubuntu");
+    }
+
+    #[test]
+    fn a_single_first_target_is_saved_and_failed_switches_leave_it_active() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = state_with_a_window();
+        state.config_path = dir.path().join("config.json");
+        *state.preferred.lock().unwrap() = Selection::default();
+        state.reconcile(&[]).unwrap();
+        state.reconcile(&["Ubuntu".into()]).unwrap();
+        assert!(state.engine.require("Ubuntu").is_ok());
+        assert!(state.config_path.is_file());
+        state.config_path.push("blocked");
+        assert!(state.choose("Debian".into(), &["Debian".into()]).is_err());
+        assert!(state.engine.require("Ubuntu").is_ok());
+        assert_eq!(state.preferred.lock().unwrap().distro.as_deref(), Some("Ubuntu"));
+    }
+
+    #[test]
     fn settings_are_written_and_a_failure_is_reported() {
         let dir = std::env::temp_dir().join(format!("pier-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
 
         let file = dir.join("config.json");
-        write_config(&file, Some("Ubuntu"), true).unwrap();
+        write_config(&file, &Selection::selected("Ubuntu"), true).unwrap();
         let saved: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
         assert_eq!(saved, json!({ "distro": "Ubuntu", "keepRunning": true }));
 
         // A config "directory" that is really a file cannot be written into.
         let blocked = file.join("config.json");
-        let error = write_config(&blocked, Some("Ubuntu"), false).unwrap_err();
+        let error = write_config(&blocked, &Selection::selected("Ubuntu"), false).unwrap_err();
         assert!(error.starts_with("Could not save settings to "), "{error}");
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -357,6 +453,8 @@ mod tests {
 #[serde(rename_all = "camelCase")]
 struct Status {
     distros: Vec<String>,
+    wsl1: Vec<String>,
+    missing_distro: Option<String>,
     distro: Option<String>,
     distro_running: bool,
     engine_running: bool,
@@ -379,43 +477,33 @@ const DISTROS_TTL: Duration = Duration::from_secs(60);
 /// Cheap enough to poll: never boots a stopped distro, and spawns nothing
 /// while the event stream is connected.
 #[tauri::command]
-async fn status(state: State<'_, AppState>) -> Result<Status, String> {
-    probe(&state).await
+async fn status(state: State<'_, AppState>, rescan: Option<bool>) -> Result<Status, String> {
+    probe(&state, rescan.unwrap_or(false)).await
 }
 
 /// What `status` does, callable without a window: finds out whether the
 /// engine is up and records it, which is what makes the keep-alive, the event
 /// stream and the idle rule take hold.
-async fn probe(state: &AppState) -> Result<Status, String> {
-    let cached = state
-        .distros
-        .lock()
-        .unwrap()
-        .as_ref()
-        .filter(|(at, _)| at.elapsed() < DISTROS_TTL)
-        .map(|(_, list)| list.clone());
-    let distros = match cached {
-        Some(list) => list,
-        None => match wsl::distros().await {
-            Ok(list) => {
-                *state.distros.lock().unwrap() = Some((Instant::now(), list.clone()));
-                list
-            }
-            // wsl.exe failing to answer is not "no distros": acting on an
-            // empty list would deselect the distro and drop the engine. Go on
-            // with the last list that was read, however old.
-            Err(e) => match state.distros.lock().unwrap().as_ref() {
-                Some((_, last)) => last.clone(),
-                None => return Err(e),
-            },
-        },
+async fn probe(state: &AppState, rescan: bool) -> Result<Status, String> {
+    // Serialize detection with explicit switches. An old list arriving
+    // after a switch must never disconnect a newly selected engine.
+    let mut cached = state.distros.lock().await;
+    let list = match cached.as_ref() {
+        Some((at, list)) if !rescan && at.elapsed() < DISTROS_TTL => list.clone(),
+        _ => {
+            // On failure keep the active engine and report the error. Never
+            // pass a guessed empty list to reconcile.
+            let list = wsl::distros().await?;
+            *cached = Some((Instant::now(), list.clone()));
+            list
+        }
     };
-
+    let missing_distro = state.reconcile(&list.usable)?;
     let engine = &state.engine;
-    engine.ensure_distro(&distros);
     // What is found below is about this target; if the engine is stopped or
     // another distro selected before the probe returns, it is not recorded.
     let target = engine.target().ok();
+    drop(cached);
     let distro = target.as_ref().map(|t| t.distro.clone());
 
     let mut distro_running = false;
@@ -483,7 +571,9 @@ async fn probe(state: &AppState) -> Result<Status, String> {
     let sleeping = !engine_running && engine.is_asleep();
 
     Ok(Status {
-        distros,
+        distros: list.usable,
+        wsl1: list.legacy,
+        missing_distro,
         distro,
         distro_running,
         engine_running,
@@ -499,10 +589,11 @@ async fn probe(state: &AppState) -> Result<Status, String> {
 
 #[tauri::command]
 async fn set_distro(state: State<'_, AppState>, name: String) -> Result<(), String> {
-    state.engine.select(name);
-    *state.version.lock().unwrap() = None;
-    // The switch itself stands; the error says it will not survive a restart.
-    state.save()
+    let mut cached = state.distros.lock().await;
+    let list = wsl::distros().await?;
+    let result = state.choose(name, &list.usable);
+    *cached = Some((Instant::now(), list));
+    result
 }
 
 /// Chooses whether an idle engine is kept running (true) or let go of after a
@@ -513,9 +604,10 @@ async fn set_distro(state: State<'_, AppState>, name: String) -> Result<(), Stri
 /// silently go back.
 #[tauri::command]
 fn set_keep_running(state: State<'_, AppState>, keep: bool) -> Result<(), String> {
-    let before = state.engine.keeps_running();
+    let preferred = state.preferred.lock().unwrap();
+    write_config(&state.config_path, &preferred, keep)?;
     state.engine.set_keep_running(keep);
-    state.save().inspect_err(|_| state.engine.set_keep_running(before))
+    Ok(())
 }
 
 /// `distro` is the one the window was showing when Start was pressed; the
@@ -1240,17 +1332,23 @@ pub fn run() {
             // Before anything is started: whatever Pier starts must end with it.
             wsl::end_children_with_pier();
             let config_path = app.path().app_config_dir()?.join("config.json");
-            let config = std::fs::read_to_string(&config_path)
-                .ok()
-                .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-                .unwrap_or(Value::Null);
+            let config: Value = match std::fs::read(&config_path) {
+                Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => json!({}),
+                Err(_) => Value::Null,
+            };
+            // A damaged settings file is not a first launch. Require an
+            // explicit selection rather than guessing where to send commands.
+            let preferred = serde_json::from_value(config.clone())
+                .unwrap_or(Selection { distro: None, require_choice: true });
 
-            let engine = Arc::new(Engine::new(config["distro"].as_str().map(str::to_string)));
+            let engine = Arc::new(Engine::new(None));
             engine.set_keep_running(config["keepRunning"].as_bool().unwrap_or(false));
             app.manage(AppState {
                 engine: engine.clone(),
                 version: Mutex::new(None),
-                distros: Mutex::new(None),
+                distros: tokio::sync::Mutex::new(None),
+                preferred: Mutex::new(preferred),
                 streams: Mutex::new(HashMap::new()),
                 next_stream: AtomicU32::new(1),
                 window_epoch: AtomicU32::new(0),
@@ -1278,7 +1376,7 @@ pub fn run() {
                 // watched, put to sleep when idle). It boots nothing.
                 let handle = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
-                    let _ = probe(&handle.state::<AppState>()).await;
+                    let _ = probe(&handle.state::<AppState>(), false).await;
                 });
             } else {
                 show_main(app.handle());

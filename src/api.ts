@@ -6,6 +6,8 @@ import * as demo from "./demo";
 
 export interface Status {
   distros: string[];
+  wsl1: string[];
+  missingDistro: string | null;
   distro: string | null;
   distroRunning: boolean;
   engineRunning: boolean;
@@ -65,7 +67,7 @@ const live = isTauri();
  */
 const windowNumber = (window as unknown as { __PIER_WINDOW__?: number }).__PIER_WINDOW__ ?? 0;
 
-export const getStatus = () => (live ? invoke<Status>("status") : demo.status());
+export const getStatus = (rescan = false) => (live ? invoke<Status>("status", { rescan }) : demo.status(rescan));
 export const setDistro = (name: string) => (live ? invoke<void>("set_distro", { name }) : demo.setDistro(name));
 export const setStartOnLogin = (enabled: boolean) =>
   live ? invoke<void>("set_start_on_login", { enabled }) : demo.setStartOnLogin(enabled);

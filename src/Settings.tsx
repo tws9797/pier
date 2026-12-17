@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import * as api from "./api";
 import type { Status } from "./api";
 import { Check } from "./ui";
+import { DistroPicker } from "./EngineSetup";
 
 /** Amounts offered as a limit, in GB; those the PC does not have are left out. */
 const LIMITS = [2, 4, 6, 8, 12, 16, 24, 32, 48, 64];
@@ -134,6 +135,8 @@ export function Settings(props: {
   onUpdate: (u: api.UpdateInfo) => void;
   onChanged: () => void;
   busy: boolean;
+  refreshing: boolean;
+  onRefresh: () => void;
   onSwitch: (distro: string) => void;
   onShutdown: () => void;
   onError: (e: string) => void;
@@ -172,17 +175,10 @@ export function Settings(props: {
       <div className="scroll settings">
         <section>
           <h2>WSL distro</h2>
-          <p className="muted">Pier manages the Docker Engine installed inside this distro.</p>
-          <select
-            aria-label="WSL distro"
-            disabled={props.busy || !status.distros.length}
-            value={status.distro ?? ""}
-            onChange={(e) => props.onSwitch(e.target.value)}
-          >
-            {status.distros.map((d) => (
-              <option key={d}>{d}</option>
-            ))}
-          </select>
+          <p className="muted">{status.distros.length
+            ? "Switching changes the engine for Pier and new connections through its Windows pipe. The previous engine can keep running."
+            : "No WSL 2 distro found. Open Containers for setup instructions."}</p>
+          <DistroPicker {...props} status={status} />
         </section>
 
         <section>
@@ -203,7 +199,7 @@ export function Settings(props: {
                 : "docker commands on Windows do not go to Pier yet.")}
           </p>
           {context?.cli ? (
-            <button className="btn" disabled={switching} onClick={() => switchContext(!context.active)}>
+            <button className="btn" disabled={switching || (!context.active && !status.distro)} onClick={() => switchContext(!context.active)}>
               {context.active ? "Stop using Pier for docker commands" : "Use Pier for docker commands"}
             </button>
           ) : (

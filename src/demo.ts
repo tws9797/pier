@@ -2,8 +2,12 @@
 import type { Container, DockerContext, Image, Pull, PullProgress, Status, UpdateInfo, Volume, WslMemory } from "./api";
 
 const ubuntu = "Ubuntu-22.04";
-let selected = ubuntu;
+// Browser-only setup cases. The normal preview still opens on a populated engine.
+const setup = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("setup");
+let selected = setup === "missing" ? "Debian" : setup ? "" : ubuntu;
+let discovered = setup !== "empty" && setup !== "unavailable";
 const engines = new Map([ubuntu, "Debian"].map((name) => [name, { up: true, running: true, images: [] as Image[] }]));
+if (setup === "missing") engines.get("Debian")!.up = false;
 const now = Math.floor(Date.now() / 1000);
 
 const c = (
@@ -58,18 +62,22 @@ let volumes: Volume[] = ["shop_mysql-data", "shop_redis-data", "blog_pgdata", "m
 const wait = <T>(v: T) => new Promise<T>((r) => setTimeout(() => r(v), 120));
 export const ok = () => wait(undefined);
 
-export const status = (): Promise<Status> => {
-  const engine = engines.get(selected)!;
+export const status = (rescan = false): Promise<Status> => {
+  if (rescan) discovered = true;
+  if (!discovered && setup === "unavailable") return Promise.reject("wsl.exe did not answer in time");
+  const engine = engines.get(selected);
   return wait({
-    distros: [...engines.keys()],
-    distro: selected,
-    distroRunning: engine.running,
-    engineRunning: engine.up,
+    distros: discovered ? [...engines.keys()] : [],
+    wsl1: setup === "empty" ? ["Legacy"] : [],
+    missingDistro: setup === "removed" && !selected ? "Old Ubuntu" : null,
+    distro: selected || null,
+    distroRunning: !!engine?.running,
+    engineRunning: !!engine?.up,
     connections: 0,
     sleeping: false,
     keepRunning,
     startOnLogin,
-    version: engine.up ? "29.8.2" : null,
+    version: engine?.up ? "29.8.2" : null,
     appVersion: update.current,
     pipe: "\\\\.\\pipe\\pier_docker",
   });
@@ -77,6 +85,7 @@ export const status = (): Promise<Status> => {
 
 export const setEngine = (distro: string, on: boolean, shutdown = false) => {
   if (selected !== distro) return Promise.reject("The selected distro changed");
+  if (on && distro === "Debian" && setup === "missing") return Promise.reject("Docker Engine is not installed in this distro");
   const engine = engines.get(distro)!;
   engine.up = on;
   engine.running = on || (engine.running && !shutdown);
@@ -98,7 +107,7 @@ export const setKeepRunning = (keep: boolean) => {
 
 /** The sample data lives in Ubuntu-22.04; Debian is an engine with nothing in it. */
 export const setDistro = (name: string) => {
-  if (!engines.has(name)) return Promise.reject("No such distro");
+  if (!discovered || !engines.has(name)) return Promise.reject("No such distro");
   selected = name;
   return ok();
 };
@@ -275,7 +284,7 @@ export const setDockerContext = (pier: boolean) => {
 };
 
 /** A newer version is on offer; "installing" it takes a moment and then it is the current one. */
-let update: UpdateInfo = { current: "0.1.5", available: "0.1.6", notes: "Looks for updates by itself." };
+let update: UpdateInfo = { current: "0.2.0", available: "0.2.1", notes: "Sample update." };
 export const checkUpdate = () => new Promise<UpdateInfo>((r) => setTimeout(() => r(update), 600));
 export const installUpdate = () =>
   new Promise<UpdateInfo>((r) =>

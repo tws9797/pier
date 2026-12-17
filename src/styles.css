@@ -851,12 +851,84 @@ button:disabled {
 .empty-title {
   font-size: 15px;
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 .empty-hint {
   color: var(--muted);
   max-width: 360px;
   margin-bottom: 10px;
+  overflow-wrap: anywhere;
 }
+.sample-command {
+  background: var(--bg-side);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 9px 18px;
+  margin-bottom: 10px;
+  font: 13px var(--mono);
+  user-select: all;
+}
+.empty-actions, .distro-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.distro-picker select {
+  max-width: 100%;
+  min-width: 0;
+  width: 260px;
+}
+.setup {
+  display: flex;
+  min-width: 0;
+  padding: 48px 32px 32px;
+}
+.setup section {
+  width: min(100%, 464px);
+  margin: auto;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.setup h1 {
+  font-size: 21px;
+  letter-spacing: -0.4px;
+}
+.setup p {
+  margin: 8px 0 16px;
+  color: var(--muted);
+}
+.setup .btn.primary, .setup p.note {
+  margin-top: 12px;
+}
+.setup p.setup-warning, .settings .setup-warning {
+  color: var(--text);
+  border-left: 3px solid var(--amber);
+  padding: 6px 12px;
+  background: var(--bg-side);
+  max-height: 110px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.setup-help {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.setup-help code {
+  font: 12px var(--mono);
+  color: var(--text);
+  user-select: all;
+}
+.setup-help button {
+  color: var(--accent);
+  background: none;
+  border: 0;
+  padding: 0;
+  margin-right: 20px;
+  cursor: pointer;
+}
+.setup-help button:hover { text-decoration: underline; }
 
 /* The page scrolls across the full width, so its scrollbar sits at the window
    edge; only the text column inside is kept narrow. */

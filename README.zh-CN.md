@@ -12,7 +12,9 @@
 
 1. 在 PowerShell 运行 `wsl --list --verbose`。找到装有 Docker Engine 的发行版，确认 **VERSION** 是 **2**。如果还没有，请先安装 [WSL2](https://learn.microsoft.com/zh-cn/windows/wsl/install) 和 [Docker Engine](https://docs.docker.com/engine/install/)。
 2. 在上方发布页下载 `Pier_<版本号>_x64-setup.exe`。目前安装包没有 Windows 发布者签名，系统可能显示「未知发布者」。应用内更新会另外验证下载文件的签名。
-3. 打开 **Settings → WSL distro** 选择发行版。核对左下角名称，需要时点 **Start engine**。看到 **Running** 和 Docker 版本号就连上了。
+3. 首次打开时，如果只有一个可用的 WSL2 发行版，Pier 会自动选中它。有多个时，请选择装有 Docker Engine 的那个。核对左下角名称，需要时点 **Start engine**。看到 **Running** 和 Docker 版本号就连上了。
+
+刚装好发行版时，点 **Refresh distros** 重新检测，无需重开 Pier。WSL 1 和 Docker Desktop 的内部发行版不能用作目标。若之前选中的发行版消失，Pier 会暂停接受新的 Docker 连接。即便同名发行版重新出现，也需要你再次选择。日常切换可用 **Settings → WSL distro**，切换会影响通过 Pier 连接的 Windows 工具。
 4. 进入 **Containers**，按名称或镜像筛选，点击一行打开日志。筛选时，项目旁的启停按钮只影响匹配的容器。
 
 ## 试跑一个容器

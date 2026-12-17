@@ -5,6 +5,7 @@ import { Containers } from "./Containers";
 import { Images, Volumes } from "./Lists";
 import { usePullDraft } from "./Pull";
 import { Settings } from "./Settings";
+import { EngineSetup } from "./EngineSetup";
 import { isActive, stopWarning } from "./engineStop";
 import { Empty, ErrorBoundary, Icon, WindowChrome } from "./ui";
 
@@ -66,7 +67,8 @@ export default function App() {
   // Keep in-flight controls locked even if the user leaves the list and returns.
   const [pending, setPending] = useState<Set<string>>(new Set());
   const [removals, setRemovals] = useState<Set<string>>(new Set());
-  const [busy, setBusy] = useState<"starting" | "stopping" | "checking" | "switching" | null>(null);
+  const [busy, setBusy] = useState<"starting" | "stopping" | "checking" | "switching" | "refreshing" | null>(null);
+  const [startFailure, setStartFailure] = useState<{ distro: string; message: string } | null>(null);
   const [request, setRequest] = useState<StopRequest | null>(null);
   const jobs = useRef(new Map<string, number>());
   const [statusError, setStatusError] = useState<string | null>(null);
@@ -93,6 +95,7 @@ export default function App() {
   // A request made while one is running becomes a single follow-up, so the
   // last answer shown is always the newest one asked for.
   const statusRun = useRef<{ again: boolean; done: Promise<void> } | null>(null);
+  const rescan = useRef(false);
   const refreshStatus = useCallback((): Promise<void> => {
     if (statusRun.current) {
       statusRun.current.again = true;
@@ -103,8 +106,11 @@ export default function App() {
       try {
         do {
           run.again = false;
-          await api.getStatus().then((s) => {
+          const fresh = rescan.current;
+          rescan.current = false;
+          await api.getStatus(fresh).then((s) => {
             setStatus(s);
+            if (s.engineRunning || s.distro !== distroNow.current) setStartFailure(null);
             setStatusError(null);
             if (!s.engineRunning || s.distro !== distroNow.current) setLoaded(NOTHING);
           }, (e) => setStatusError(api.errorText(e)));
@@ -252,13 +258,22 @@ export default function App() {
     [distro, refreshData],
   );
 
+  const refreshDistros = async () => {
+    if (busy) return;
+    setBusy("refreshing");
+    rescan.current = true;
+    await refreshStatus();
+    setBusy(null);
+  };
   const engineAction = async (label: "starting" | "stopping" | "switching", action: () => Promise<unknown>) => {
     setError(null);
+    if (label === "starting") setStartFailure(null);
     setBusy(label);
     try {
       await action();
     } catch (e) {
-      setError(api.errorText(e));
+      if (label === "starting" && distro) setStartFailure({ distro, message: api.errorText(e) });
+      else setError(api.errorText(e));
     }
     await refreshStatus();
     setBusy(null);
@@ -339,7 +354,20 @@ export default function App() {
 
   const engineLabel =
     busy === "starting" ? "Starting…" : busy === "stopping" ? "Stopping…" : busy === "switching" ? "Switching…" :
-    busy === "checking" || !status ? "Checking…" : up ? "Running" : waking ? "Waking…" : "Stopped";
+    busy === "checking" || busy === "refreshing" ? "Checking…" :
+    !status ? statusError ? "Unavailable" : "Checking…" : !distro ? "Setup needed" :
+    up ? "Running" : waking ? "Waking…" : "Stopped";
+  const picker = {
+    busy: busy !== null || waking,
+    refreshing: busy === "refreshing",
+    onRefresh: refreshDistros,
+    onSwitch: (name: string) => engineAction("switching", () => api.setDistro(name)),
+  };
+  const setup = (
+    <EngineSetup {...picker} status={status} starting={busy === "starting"} onStart={toggleEngine}
+      failure={!status ? statusError : startFailure?.distro === distro ? startFailure.message : null}
+      onError={setError} />
+  );
 
   return (
     <div className={api.hasWindowControls ? "app desktop" : "app"}>
@@ -370,7 +398,9 @@ export default function App() {
             <span className="engine-state">{engineLabel}</span>
             {up && status?.version && <span className="muted">v{status.version}</span>}
           </div>
-          <div className="muted engine-distro">{status ? status.distro ?? "No WSL distro found" : ""}</div>
+          <div className="muted engine-distro" title={distro ?? undefined}>
+            {status ? distro ?? (status.distros.length ? "Choose a distro" : "No WSL 2 distro") : ""}
+          </div>
           <button className="btn block" disabled={!status?.distro || busy !== null || waking} onClick={() => toggleEngine()}>
             {up ? "Stop engine" : "Start engine"}
           </button>
@@ -383,43 +413,28 @@ export default function App() {
         {up && distro && current.containers && (
           <Activity mode={view === "containers" ? "visible" : "hidden"} key={distro}>
             <ErrorBoundary>
-              <Containers distro={distro} containers={containers} pending={pending} act={act} onError={setError} />
+              <Containers distro={distro} containers={containers} pending={pending} act={act} onError={setError}
+                onImages={() => setView("images")} onSettings={() => setView("settings")} />
             </ErrorBoundary>
           </Activity>
         )}
         <ErrorBoundary key={JSON.stringify([view, distro])}>
         {!status ? (
-          <Empty title={statusError ? "Could not check WSL" : "Checking WSL…"} hint={statusError ?? undefined}>
-            {statusError && <button className="btn" onClick={refreshStatus}>Try again</button>}
-          </Empty>
+          statusError ? setup : <Empty title="Checking WSL…" />
         ) : view === "settings" ? (
           <Settings
             status={status}
-            busy={busy !== null || waking}
-            onSwitch={(name) => engineAction("switching", () => api.setDistro(name))}
+            {...picker}
             update={update}
             onUpdate={setUpdate}
             onChanged={refreshStatus}
             onShutdown={shutdownDistro}
             onError={setError}
           />
+        ) : waking ? (
+          <Empty title="Waking the Docker engine…" hint="Pier let it rest while nothing was running. It will be back in a few seconds." />
         ) : !up ? (
-          <Empty
-            title={waking ? "Waking the Docker engine…" : status.distro ? "Docker engine is stopped" : "No WSL distro found"}
-            hint={
-              waking
-                ? "Pier let it rest while nothing was running. It will be back in a few seconds."
-                : status.distro
-                  ? `Start it to manage containers in ${status.distro}.`
-                  : "Install a WSL2 distro with Docker Engine, then reopen Pier."
-            }
-          >
-            {status.distro && !waking && (
-              <button className="btn primary" disabled={busy !== null} onClick={() => toggleEngine()}>
-                {busy === "starting" ? "Starting…" : "Start engine"}
-              </button>
-            )}
-          </Empty>
+          setup
         ) : !current[view] && current.errors[view] ? (
           <Empty title={`Could not load ${view}`} hint={current.errors[view]}>
             <button className="btn" onClick={() => refresh(view)}>Try again</button>

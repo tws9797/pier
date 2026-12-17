@@ -73,6 +73,8 @@ const percent = (n: number) => (n >= 100 ? n.toFixed(0) : n.toFixed(1)) + "%";
 
 export function Containers(props: {
   distro: string;
+  onImages: () => void;
+  onSettings: () => void;
   containers: Container[];
   pending: Set<string>;
   act: (ids: string[], action: (id: string) => Promise<unknown>) => Promise<void>;
@@ -171,7 +173,14 @@ export function Containers(props: {
       <div className={"split " + logsLayout.dock}>
         <div className="scroll">
           {containers.length === 0 && (
-            <Empty title="No containers yet" hint="Run docker compose up in your WSL distro and they will show up here." />
+            <Empty title={`No containers in ${distro}`}
+              hint={`To try Docker, run this in ${distro}. It downloads a small sample image and creates a container that prints a greeting and exits.`}>
+              <code className="sample-command">docker run hello-world</code>
+              <div className="empty-actions">
+                <button className="btn" onClick={props.onImages}>View images</button>
+                <button className="btn" onClick={props.onSettings}>Change distro</button>
+              </div>
+            </Empty>
           )}
           {containers.length > 0 && !groups.length && (
             <Empty title="No matching containers">

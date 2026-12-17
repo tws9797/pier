@@ -9,14 +9,19 @@
    If you need a distribution or an engine, see Microsoft's
    [WSL setup](https://learn.microsoft.com/windows/wsl/install) and
    Docker's [Engine installation guide](https://docs.docker.com/engine/install/).
-2. Install the Windows x64 setup file from the release page. In Pier,
-   choose **Settings → WSL distro** and select that distribution.
+2. Install the Windows x64 setup file from the release page. On first
+   launch, Pier selects a single eligible WSL2 distribution automatically.
+   If there are several, choose one. You can change this later under
+   **Settings → WSL distro**. WSL 1 and Docker Desktop's own distributions
+   cannot be selected.
 3. Check the name at the bottom left. Select **Start engine** if needed.
    The sidebar should show **Running** and a Docker version.
 
 Each distribution has its own containers, images and volumes. Switching
 distributions changes where Pier and clients connected to its pipe send
-commands. The previous engine can keep running.
+commands. The previous engine can keep running. If your selected distro
+disappears, Pier stops accepting new Docker connections until you explicitly
+select a distro, even if the same name reappears.
 
 ## Pull your first image
 
@@ -97,7 +102,8 @@ the previous context, or `default` if that context is gone.
 
 | Symptom | What to check |
 | --- | --- |
-| No WSL distro found | Confirm WSL2 is installed and reopen Pier after adding a distribution. |
+| No WSL 2 distro found | Install a WSL2 distribution and choose **Refresh distros**. |
+| Could not check WSL | Run `wsl --list --verbose` in PowerShell. Once it works, choose **Try again**. |
 | Engine will not start | Check the distribution name, that Docker Engine is installed there, and that the local Docker socket is available. See [relay options](architecture.md). |
 | Containers are missing | Clear the filter, check the sidebar distribution and compare the Windows CLI's `docker context show` with Settings. |
 | A volume is in use | Check **Inspect → Mounts** for stopped containers as well as running ones. |

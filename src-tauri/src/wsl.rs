@@ -354,7 +354,8 @@ fn spawn_relay(distro: &str, mode: &str) -> std::io::Result<Session> {
 
 /// wsl.exe prints UTF-16LE unless WSL_UTF8 is honoured (older builds ignore it).
 fn decode(bytes: &[u8]) -> String {
-    let looks_utf16 = bytes.len() >= 2 && bytes.iter().skip(1).step_by(2).take(8).all(|b| *b == 0);
+    let looks_utf16 = bytes.starts_with(&[0xff, 0xfe])
+        || (bytes.len() >= 2 && bytes.len() % 2 == 0 && bytes.iter().skip(1).step_by(2).take(64).any(|b| *b == 0));
     if looks_utf16 {
         let units: Vec<u16> = bytes
             .chunks_exact(2)
@@ -412,15 +413,58 @@ async fn list(extra: &[&str]) -> Result<Vec<String>, ListError> {
     Ok(lines(&out.stdout))
 }
 
-/// Installed distros, default first. Docker Desktop's own distros are hidden.
-/// An error means the list could not be had, not that it is empty.
-pub async fn distros() -> Result<Vec<String>, String> {
-    Ok(list(&[])
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Distros {
+    pub usable: Vec<String>,
+    pub legacy: Vec<String>,
+}
+
+/// Use the exact names from the quiet list, including spaces. The state
+/// column can be translated. Only the final version number matters here.
+fn classify(names: Vec<String>, table: &str) -> Result<Distros, String> {
+    let mut result = Distros::default();
+    let mut rows = table.lines().map(|row| {
+        row.trim_start_matches('\u{feff}').trim().trim_start_matches('*').trim()
+    }).collect::<Vec<_>>();
+    let mut longest = names.iter().collect::<Vec<_>>();
+    longest.sort_by_key(|name| std::cmp::Reverse(name.len()));
+    for name in longest {
+        let index = rows.iter().position(|row| {
+            row.strip_prefix(name.as_str()).is_some_and(|rest| rest.starts_with(char::is_whitespace))
+        }).ok_or("The WSL distro list changed. Refresh and try again.")?;
+        let row = rows.swap_remove(index);
+        match row.split_whitespace().next_back() {
+            Some("2") => result.usable.push(name.clone()),
+            Some("1") => result.legacy.push(name.clone()),
+            _ => return Err(format!("Could not determine the WSL version of {name}. Run wsl --list --verbose.")),
+        }
+    }
+    result.usable.sort_by_key(|name| names.iter().position(|n| n == name));
+    Ok(result)
+}
+
+/// Neither command starts a distro. Hide Docker Desktop's internal distros.
+pub async fn distros() -> Result<Distros, String> {
+    let names: Vec<_> = list(&[])
         .await
         .map_err(ListError::message)?
         .into_iter()
-        .filter(|d| !d.starts_with("docker-desktop"))
-        .collect())
+        .filter(|d| !d.to_ascii_lowercase().starts_with("docker-desktop"))
+        .collect();
+    if names.is_empty() || !cfg!(windows) {
+        return Ok(Distros { usable: names, legacy: vec![] });
+    }
+    classify(names, &verbose().await?)
+}
+
+async fn verbose() -> Result<String, String> {
+    let out = tokio::time::timeout(QUERY_TIMEOUT, output(wsl().args(["-l", "-v"])))
+        .await.map_err(|_| "wsl.exe did not answer in time")?
+        .map_err(|e| format!("Could not run wsl.exe: {e}"))?;
+    if !out.status.success() {
+        return Err("Could not read WSL versions. Run wsl --list --verbose.".into());
+    }
+    Ok(decode(&out.stdout))
 }
 
 /// Distros that are currently booted. Does not boot anything.
@@ -449,11 +493,7 @@ pub async fn running() -> Result<Vec<String>, String> {
 /// Every installed distro and whether it is running, from `wsl -l -v`.
 /// `None` when the answer cannot be had or cannot be read with certainty.
 async fn states() -> Option<Vec<(String, bool)>> {
-    let out = tokio::time::timeout(QUERY_TIMEOUT, output(wsl().args(["-l", "-v"]))).await.ok()?.ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    parse_states(&decode(&out.stdout))
+    parse_states(&verbose().await.ok()?)
 }
 
 /// Reads the table printed by `wsl -l -v`:
@@ -645,10 +685,25 @@ mod tests {
     async fn reads_the_real_state_table() {
         let states = states().await.expect("wsl -l -v should be readable");
         assert!(!states.is_empty());
+        let installed = distros().await.expect("the installed distros should have WSL versions");
+        assert!(installed.usable.iter().all(|d| states.iter().any(|(name, _)| name == d)));
+    }
+
+    #[test]
+    fn only_wsl2_is_eligible_even_with_translated_states_and_similar_names() {
+        let names = vec!["Dev".into(), "Dev Box".into(), "测试".into()];
+        let table = "  NAME  STATE  VERSION\n Dev Box  已停止  1\n* Dev  Running  2\n 测试  已停止  2\n";
+        let listed = classify(names, table).unwrap();
+        assert_eq!(listed.usable, ["Dev", "测试"]);
+        assert_eq!(listed.legacy, ["Dev Box"]);
+        assert!(classify(vec!["Old".into()], table).is_err());
+        assert!(classify(vec!["Dev".into()], "Dev Running ?").is_err());
     }
 
     #[test]
     fn decodes_utf16_and_utf8() {
+        let localized: Vec<u8> = "测试\r\n".encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+        assert_eq!(lines(&localized), vec!["测试"]);
         let utf16: Vec<u8> = "Ubuntu\r\nDebian\r\n".encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
         assert_eq!(lines(&utf16), vec!["Ubuntu", "Debian"]);
         assert_eq!(lines(b"Ubuntu\nDebian\n"), vec!["Ubuntu", "Debian"]);

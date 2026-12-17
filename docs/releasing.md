@@ -28,6 +28,12 @@ To review the production UI with sample data, run
    reset. A volume attached to a stopped container must survive deletion.
 5. Check an idle stop, a busy stop and a full distribution shutdown.
    Confirm the distribution name and check the cancel path first.
+6. In the browser preview, append `?setup=unavailable` to check WSL failure
+   and **Try again**, or `?setup=empty` for WSL 1 and **Refresh distros**.
+   Both actions should find two distros and require a choice. With
+   `?setup=removed`, confirm the CLI integration cannot be enabled until
+   you choose a target. With `?setup=missing`, try starting Debian, check
+   the persistent error, then switch to Ubuntu from the same page.
 
 The preview simulates the engine, Windows CLI settings and updates. For
 the ignored Rust tests, set `PIER_TEST_DISTRO` to a running, disposable WSL
@@ -48,6 +54,14 @@ manual runs of **Actions → CI → Run workflow** also build the Windows x64
 NSIS installer after the tests pass. A tag must match the application
 version. The workflow has read-only repository access and never publishes a
 release. It needs no updater keys or signing service credentials.
+
+On a fresh GitHub-hosted Windows runner, `scripts/test-installer.ps1` installs
+the candidate, checks the installed executable and license against the build,
+and uninstalls it. It verifies the SHA-256 of the public 0.1.12 installer,
+installs it, adds sample user settings and upgrades in silent update mode.
+It checks the saved configuration, previous context record and sign-in entry
+before testing default uninstall. This does not exercise tray interactions,
+the live update service, or a running Docker engine.
 
 Download the **Pier-windows-x64-unsigned-…** artifact from the matching
 commit's run within 14 days. Extract it, then compare the hash of the

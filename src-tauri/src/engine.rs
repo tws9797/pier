@@ -350,17 +350,13 @@ impl Engine {
         }
     }
 
-    /// Makes sure a distro is selected and still installed, picking the
-    /// first one otherwise (which counts as a switch).
-    pub fn ensure_distro(&self, installed: &[String]) -> Option<String> {
+    /// Disconnect the Windows pipe from an unavailable target. Never
+    /// redirect a command to a different distro based on list order.
+    pub fn reconcile(&self, selected: Option<String>) {
         let _gate = self.gate.lock().unwrap();
-        let current = self.distro.lock().unwrap().clone();
-        if current.as_ref().is_some_and(|d| installed.contains(d)) {
-            return current;
+        if *self.distro.lock().unwrap() != selected {
+            self.select_locked(selected);
         }
-        let first = installed.first().cloned();
-        self.select_locked(first.clone()); // the same switch as picking it by hand
-        first
     }
 
     /// The window asked and the engine answered: it is in use, not asleep.
@@ -1868,13 +1864,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_distro_picked_automatically_does_not_inherit_the_stop() {
+    async fn losing_a_distro_disconnects_the_pipe_and_a_new_choice_does_not_inherit_the_stop() {
         let (engine, _) = engine_recording_starts("a", Ok(()));
         engine.stop("a", false).await.unwrap();
         assert!(!engine.wake("a").await);
 
-        // "a" was removed; the next status picks "b" on its own.
-        assert_eq!(engine.ensure_distro(&["b".to_string()]), Some("b".to_string()));
+        engine.reconcile(None);
+        assert!(engine.target().is_err());
+        assert!(engine.require("a").is_err());
+        assert!(engine.require("b").is_err());
+        engine.select("b".into());
         assert!(engine.wake("b").await, "b was never stopped");
     }
 
