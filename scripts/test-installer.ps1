@@ -34,16 +34,33 @@ function Invoke-PierSetup([string]$Installer, [string]$Arguments) {
     if ($process.ExitCode -ne 0) { throw "$Installer exited with $($process.ExitCode)" }
 }
 
+# Tauri sets the bundle marker while packaging NSIS and restores the
+# standalone build afterwards. Latin-1 preserves every byte one-to-one.
+function Get-PierNsisHash([string]$Path) {
+    $encoding = [Text.Encoding]::Latin1
+    $bytes = $encoding.GetString([IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $Path)))
+    $marker = '__TAURI_BUNDLE_TYPE_VAR_UNK'
+    $index = $bytes.IndexOf($marker, [StringComparison]::Ordinal)
+    if ($index -lt 0 -or $index -ne $bytes.LastIndexOf($marker, [StringComparison]::Ordinal)) {
+        throw 'Expected one Tauri bundle marker in the standalone binary'
+    }
+    $expected = $encoding.GetBytes($bytes.Replace($marker, '__TAURI_BUNDLE_TYPE_VAR_NSS'))
+    [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($expected))
+}
+
 function Assert-PierInstalled([string]$Expected) {
     if ((Get-ItemPropertyValue $apps DisplayVersion) -ne $Expected -or
         (Get-Item $exe).VersionInfo.ProductVersion -ne $Expected -or
         !(Test-Path -LiteralPath $uninstaller -PathType Leaf)) {
         throw "Expected an installed copy of Pier $Expected"
     }
-    if ($Expected -eq $version -and
-        ((Get-FileHash $exe).Hash -ne (Get-FileHash $binary).Hash -or
-         (Get-FileHash "$dir\LICENSE.txt").Hash -ne (Get-FileHash LICENSE).Hash)) {
-        throw 'The installed binary or license differs from the build'
+    if ($Expected -eq $version) {
+        if ((Get-FileHash $exe).Hash -ne (Get-PierNsisHash $binary)) {
+            throw 'The installed binary differs from the expected NSIS build'
+        }
+        if ((Get-FileHash "$dir\LICENSE.txt").Hash -ne (Get-FileHash LICENSE).Hash) {
+            throw 'The installed license differs from LICENSE'
+        }
     }
     Write-Output "Verified installed Pier $Expected and its Windows registration"
 }
