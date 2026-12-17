@@ -77,6 +77,7 @@ export const status = (rescan = false): Promise<Status> => {
     distro: selected || null,
     distroRunning: !!engine?.running,
     engineRunning: !!engine?.up,
+    engineUnresponsive: false,
     connections: 0,
     sleeping: false,
     keepRunning,

@@ -115,6 +115,7 @@ the previous context, or `default` if that context is gone.
 | --- | --- |
 | No WSL 2 distro found | Install a WSL2 distribution and choose **Refresh distros**. |
 | Could not check WSL | Run `wsl --list --verbose` in PowerShell. Once it works, choose **Try again**. |
+| Unresponsive | Docker stopped answering status checks. Containers may still be working. Pier keeps the last lists read-only and retries automatically. Stopping the engine may interrupt those containers. |
 | Engine will not start | Check the distribution name, that Docker Engine is installed there, and that the local Docker socket is available. See [relay options](architecture.md). |
 | Containers are missing | Clear the filter, check the sidebar distribution and compare the Windows CLI's `docker context show` with Settings. |
 | A volume is in use | Check **Inspect → Mounts** for stopped containers as well as running ones. |

@@ -503,6 +503,7 @@ struct Status {
     distro: Option<String>,
     distro_running: bool,
     engine_running: bool,
+    engine_unresponsive: bool,
     connections: usize,
     /// Pier let go of an idle engine; it is started again on demand.
     sleeping: bool,
@@ -520,8 +521,11 @@ struct Status {
 /// How long the list of installed distros is reused before asking wsl.exe again.
 const DISTROS_TTL: Duration = Duration::from_secs(60);
 
-/// Cheap enough to poll: never boots a stopped distro, and spawns nothing
-/// while the event stream is connected.
+/// Bound the health check to less than one normal window poll. Other API
+/// requests, including slow reads and writes, retain their own timeouts.
+const STATUS_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// Reuse a recent answer between probes. Never boot a stopped distro.
 #[tauri::command]
 async fn status(state: State<'_, AppState>, rescan: Option<bool>) -> Result<Status, String> {
     probe(&state, rescan.unwrap_or(false)).await
@@ -560,7 +564,8 @@ async fn probe(state: &AppState, rescan: bool) -> Result<Status, String> {
     // Only confirmed answers can change the engine's keep-alive.
     let mut known = true;
     if let Some(d) = &distro {
-        if engine.events_live.load(Ordering::Relaxed) {
+        if target.as_ref().is_some_and(|t| engine.cached_running(t)) {
+            known = false; // cached answers must not renew the health check
             distro_running = true;
             engine_running = true;
             version = state.version.lock().unwrap().clone();
@@ -575,8 +580,10 @@ async fn probe(state: &AppState, rescan: bool) -> Result<Status, String> {
             let probe = target.as_ref().filter(|t| distro_running && engine.can_probe(t));
             if let Some(target) = probe {
                 // One request answers both "is it up" and "which version".
-                match docker::json(d, Method::GET, "/version", None).await {
-                    Ok(v) => {
+                let started = Instant::now();
+                let request = docker::json(d, Method::GET, "/version", None);
+                match tokio::time::timeout(STATUS_TIMEOUT, request).await {
+                    Ok(Ok(v)) => {
                         engine_running = true;
                         version = v.get("Version").and_then(Value::as_str).map(str::to_string);
                         *state.version.lock().unwrap() = version.clone();
@@ -585,7 +592,7 @@ async fn probe(state: &AppState, rescan: bool) -> Result<Status, String> {
                     // That is "unknown", not "stopped": keep showing what was
                     // known, keep the keep-alive, and let the next polls
                     // decide. Only repeated failures count as down.
-                    Err(_) if !engine.probe_failed(target) => {
+                    _ if !engine.probe_failed(target, started) => {
                         known = false;
                         engine_running = engine.up.load(Ordering::Relaxed);
                         if engine_running {
@@ -597,8 +604,9 @@ async fn probe(state: &AppState, rescan: bool) -> Result<Status, String> {
                     // of) or merely not answering (then it is shown as not
                     // running, but nothing is let go of). Either way the
                     // engine recorded what it found; nothing more to do here.
-                    Err(_) => {
+                    _ => {
                         engine.confirm_down(target).await;
+                        engine_running = engine.up.load(Ordering::Relaxed);
                         known = false;
                     }
                 }
@@ -623,6 +631,7 @@ async fn probe(state: &AppState, rescan: bool) -> Result<Status, String> {
         distro,
         distro_running,
         engine_running,
+        engine_unresponsive: !engine_running && distro_running && engine.unresponsive(),
         connections: engine.connections(),
         sleeping,
         keep_running: engine.keeps_running(),
@@ -1157,8 +1166,8 @@ fn open_terminal(state: State<'_, AppState>, distro: String, id: String) -> Resu
 /// instead of on a timer. Only connects while the engine is known to be up,
 /// so it never boots a stopped distro.
 ///
-/// While the stream is open `events_live` is set, which lets `status` answer
-/// without spawning anything, and lets the idle monitor work.
+/// An open stream lets the idle monitor track changes. Status polls still
+/// check Docker periodically since a frozen daemon can leave the socket open.
 ///
 /// The watcher runs on its own, with no window needed: as long as the engine
 /// is `expected` to be running it reconnects a dropped stream, backing off

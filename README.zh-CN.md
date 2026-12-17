@@ -31,6 +31,8 @@ docker run --rm alpine:3.21 sh -c 'echo "Hello from Pier" && sleep 120'
 
 ## 排查问题
 
+侧栏显示 **Unresponsive** 表示 Docker 连续多次没有响应，容器可能仍在运行。Pier 会保留上次读取的列表，暂停列表操作并自动重试。此时停止引擎可能中断正在运行的任务。
+
 同一窗口中，Pier 会为每个发行版分别记住筛选条件、容器详情页和日志查找词。切回发行版或重启引擎后，只有原容器 ID 仍存在时才恢复面板。离开 Inspect 后需要重新展开隐藏值。关闭窗口会清除这些查看记录。
 
 读取失败时点 **Retry logs** 或 **Retry inspect** 原地重试。WSL 无响应时，先核对上次的目标，点 **Try again** 重新检测。安装更新前，请等待镜像拉取完成或在 Images 取消拉取。

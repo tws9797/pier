@@ -74,6 +74,7 @@ const percent = (n: number) => (n >= 100 ? n.toFixed(0) : n.toFixed(1)) + "%";
 
 export function Containers(props: {
   distro: string;
+  unresponsive: boolean;
   views: Map<string, ContainerView>;
   onImages: () => void;
   onSettings: () => void;
@@ -139,6 +140,7 @@ export function Containers(props: {
     }
   };
   useEffect(() => {
+    if (props.unresponsive) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
         e.preventDefault();
@@ -153,10 +155,10 @@ export function Containers(props: {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [props.unresponsive]);
   const usage = useUsage(
     distro,
-    useMemo(() => containers.filter((c) => c.State === "running").map((c) => c.Id).sort(), [containers]),
+    useMemo(() => props.unresponsive ? [] : containers.filter((c) => c.State === "running").map((c) => c.Id).sort(), [containers, props.unresponsive]),
   );
 
   return (

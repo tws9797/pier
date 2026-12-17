@@ -11,6 +11,7 @@ export interface Status {
   distro: string | null;
   distroRunning: boolean;
   engineRunning: boolean;
+  engineUnresponsive: boolean;
   connections: number;
   /** Pier let go of an idle engine and is bringing it back. */
   sleeping: boolean;

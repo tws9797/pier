@@ -70,10 +70,14 @@ Things worth knowing:
   its engine was up and it may have containers running: it stays held in the
   background and is checked every 5 minutes, and let go once nothing runs
   there. Stopping it from Pier lets go of it at once.
-- Docker not answering is not the same as Docker being gone. A probe that
-  fails changes nothing; after three in a row, or five failed reconnects of
-  the event stream, Pier looks for the `dockerd` process in the distro and
-  lets go only if it is not there.
+- An open event stream can outlive a responsive Docker daemon. While the
+  window is visible, status polls reuse a successful answer for up to 15
+  seconds, then check `/version` with a 3-second timeout. A missed check
+  forces the next poll to ask again. After three consecutive misses or five
+  failed event reconnects Pier checks for `dockerd` and releases its hold
+  only if the process is gone. If an engine stops answering status probes,
+  Pier shows **Unresponsive** and keeps the last lists read-only until the
+  engine answers again.
 - Closing the window destroys it and its WebView2 processes; the tray icon,
   the bridge and the event watcher keep running in the Rust process. Clicking
   the tray icon creates the window again. Quit from the tray menu.

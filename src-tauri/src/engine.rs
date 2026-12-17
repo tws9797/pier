@@ -33,6 +33,9 @@ use crate::{docker, wsl};
 /// counts as down. The window probes every 5 s, so this is about 15 s.
 const PROBE_FAILURES_TO_STOP: u32 = 3;
 
+// An established /events socket can stay open even while dockerd is frozen.
+const ANSWER_TTL: Duration = Duration::from_secs(15);
+
 /// How often the idle monitor looks.
 const IDLE_CHECK: Duration = Duration::from_secs(30);
 
@@ -64,8 +67,9 @@ pub struct Engine {
     pub expected: AtomicBool,
     /// The engine answered recently.
     pub up: AtomicBool,
-    /// The event stream is open, which proves the engine is up for free.
+    /// The event stream is open. This alone says nothing about responsiveness.
     pub events_live: AtomicBool,
+    last_answer: Mutex<Option<Instant>>,
     /// Pier let go of an idle engine and will start it again on demand.
     sleeping: AtomicBool,
     /// A wake-up is in progress.
@@ -213,6 +217,7 @@ impl Engine {
             expected: AtomicBool::new(false),
             up: AtomicBool::new(false),
             events_live: AtomicBool::new(false),
+            last_answer: Mutex::new(None),
             sleeping: AtomicBool::new(false),
             waking: AtomicBool::new(false),
             pending_starts: AtomicUsize::new(0),
@@ -359,6 +364,22 @@ impl Engine {
         }
     }
 
+    /// Reading the cached status must never extend its lifetime. After one
+    /// missed probe, keep checking on every poll until Docker answers again.
+    pub fn cached_running(&self, target: &Target) -> bool {
+        self.can_probe(target)
+            && self.events_live.load(Ordering::Relaxed)
+            && self.up.load(Ordering::Relaxed)
+            && self.probe_failures.load(Ordering::Relaxed) == 0
+            && self.last_answer.lock().unwrap().is_some_and(|at| at.elapsed() < ANSWER_TTL)
+    }
+
+    pub fn unresponsive(&self) -> bool {
+        self.expected.load(Ordering::Relaxed)
+            && !self.up.load(Ordering::Relaxed)
+            && self.probe_failures.load(Ordering::Relaxed) >= PROBE_FAILURES_TO_STOP
+    }
+
     /// The window asked and the engine answered: it is in use, not asleep.
     pub fn seen_running(&self, target: &Target) {
         let _gate = self.gate.lock().unwrap();
@@ -371,7 +392,6 @@ impl Engine {
         }
         self.halted.lock().unwrap().remove(distro); // it is running, whoever started it
         self.adopted(distro);
-        self.probe_failures.store(0, Ordering::Relaxed);
         self.sleeping.store(false, Ordering::Relaxed);
         self.expected.store(true, Ordering::Relaxed);
         self.up.store(true, Ordering::Relaxed);
@@ -390,9 +410,9 @@ impl Engine {
     /// Returns true from the `PROBE_FAILURES_TO_STOP`th failure in a row on.
     /// Even that does not mean the engine is down, only that it is time to
     /// find out: the caller then asks `confirm_down`.
-    pub fn probe_failed(&self, target: &Target) -> bool {
+    pub fn probe_failed(&self, target: &Target, started: Instant) -> bool {
         let _gate = self.gate.lock().unwrap();
-        if !self.is_current(target) {
+        if !self.can_probe(target) || self.last_answer.lock().unwrap().is_some_and(|at| at > started) {
             return false;
         }
         let failures = self.probe_failures.fetch_add(1, Ordering::Relaxed) + 1;
@@ -417,18 +437,18 @@ impl Engine {
         // stream that is open and being read.
         let before = self.signs_of_life.load(Ordering::Relaxed);
         let gone = (self.backend.daemon_alive)(target.distro.clone()).await == Some(false);
-        if self.signs_of_life.load(Ordering::Relaxed) != before {
+        let _gate = self.gate.lock().unwrap();
+        if !self.is_current(target) || self.signs_of_life.load(Ordering::Relaxed) != before {
             return false;
         }
         if gone {
-            self.seen_stopped(target);
+            self.seen_stopped_locked(target);
             return true;
         }
-        let _gate = self.gate.lock().unwrap();
-        if self.is_current(target) && self.signs_of_life.load(Ordering::Relaxed) == before {
-            self.up.store(false, Ordering::Relaxed);
-            self.events_live.store(false, Ordering::Relaxed);
-        }
+        // The stream may still be open. Only its reader knows when it
+        // disconnects. Keep it registered so it works again after a thaw.
+        self.up.store(false, Ordering::Relaxed);
+        self.count_stale.store(true, Ordering::Relaxed);
         false
     }
 
@@ -439,6 +459,8 @@ impl Engine {
     /// record, if it had one, is no longer needed. Not before: until this
     /// happens nothing else is watching its keep-alive.
     fn adopted(&self, distro: &str) {
+        *self.last_answer.lock().unwrap() = Some(Instant::now());
+        self.probe_failures.store(0, Ordering::Relaxed);
         self.signs_of_life.fetch_add(1, Ordering::Relaxed);
         self.background.lock().unwrap().remove(distro);
     }
@@ -449,6 +471,10 @@ impl Engine {
     /// nothing left to keep the distro awake for.
     pub fn seen_stopped(&self, target: &Target) {
         let _gate = self.gate.lock().unwrap();
+        self.seen_stopped_locked(target);
+    }
+
+    fn seen_stopped_locked(&self, target: &Target) {
         if self.is_current(target) && !self.is_asleep() && self.pending_starts.load(Ordering::Relaxed) == 0 {
             self.expected.store(false, Ordering::Relaxed);
             self.up.store(false, Ordering::Relaxed);
@@ -478,7 +504,6 @@ impl Engine {
         if !self.is_current(target) || !self.expected.load(Ordering::Relaxed) {
             return false;
         }
-        self.probe_failures.store(0, Ordering::Relaxed); // it answers: not "in a row" any more
         self.adopted(&target.distro);
         self.up.store(true, Ordering::Relaxed);
         self.count_stale.store(true, Ordering::Relaxed);
@@ -750,6 +775,7 @@ impl Engine {
             // Known to be idle: the event stream is open (so every container
             // start would have been seen), the count is fresh, and it is zero.
             let known_idle = self.events_live.load(Ordering::Relaxed)
+                && self.up.load(Ordering::Relaxed)
                 && !self.count_stale.load(Ordering::Relaxed)
                 && self.running_now() == 0;
             if !self.holds(&old) || in_background {
@@ -841,13 +867,23 @@ impl Engine {
         if !self.count_stale.swap(false, Ordering::Relaxed) {
             return;
         }
-        let counted = match self.distro() {
-            Ok(d) => (self.backend.count)(d).await,
-            Err(_) => None,
-        };
-        match counted {
-            Some(running) => self.running.store(running, Ordering::Relaxed),
-            None => self.count_stale.store(true, Ordering::Relaxed),
+        let Ok(target) = self.target() else { return };
+        let counted = (self.backend.count)(target.distro.clone()).await;
+        let _gate = self.gate.lock().unwrap();
+        if !self.is_current(&target) || !self.events_live.load(Ordering::Relaxed) {
+            return;
+        }
+        if let Some(running) = counted {
+            self.running.store(running, Ordering::Relaxed);
+            // The window may have closed during a stall. Its polls have
+            // stopped, but this fresh count also proves Docker recovered.
+            if self.unresponsive() {
+                self.adopted(&target.distro);
+                self.up.store(true, Ordering::Relaxed);
+                self.touch();
+            }
+        } else {
+            self.count_stale.store(true, Ordering::Relaxed);
         }
     }
 
@@ -864,6 +900,7 @@ impl Engine {
         let fresh = !self.count_stale.load(Ordering::Relaxed);
         let idle_for = self.activity.lock().unwrap().elapsed();
         let sleep = self.events_live.load(Ordering::Relaxed)
+            && self.up.load(Ordering::Relaxed)
             && !self.keep_running.load(Ordering::Relaxed)
             && fresh
             && should_sleep(
@@ -962,7 +999,7 @@ impl Engine {
             return;
         }
         if !self.in_use() {
-            self.recount().await; // one request, and only after a container event
+            self.recount().await; // only after a container event or a stale count
         }
         if self.in_use() || self.count_stale.load(Ordering::Relaxed) || self.running_now() > 0 {
             self.touch();
@@ -1200,20 +1237,20 @@ mod tests {
         let engine = idle_engine();
         let target = engine.target().unwrap();
 
-        assert!(!engine.probe_failed(&target), "one timeout proves nothing");
+        assert!(!engine.probe_failed(&target, Instant::now()), "one timeout proves nothing");
         assert!(engine.expected.load(Ordering::Relaxed), "still reconnecting");
         assert!(engine.up.load(Ordering::Relaxed));
-        assert!(!engine.probe_failed(&target));
+        assert!(!engine.probe_failed(&target, Instant::now()));
 
         // An answer in between starts the count again.
         engine.seen_running(&target);
-        assert!(!engine.probe_failed(&target));
-        assert!(!engine.probe_failed(&target));
+        assert!(!engine.probe_failed(&target, Instant::now()));
+        assert!(!engine.probe_failed(&target, Instant::now()));
         assert!(engine.expected.load(Ordering::Relaxed));
 
         // The third failure in a row is when to find out. Here dockerd is
         // gone (the test backend says so), so the engine is recorded as down.
-        assert!(engine.probe_failed(&target));
+        assert!(engine.probe_failed(&target, Instant::now()));
         assert!(engine.expected.load(Ordering::Relaxed), "not let go of before it is confirmed");
         assert!(engine.confirm_down(&target).await);
         assert!(!engine.expected.load(Ordering::Relaxed));
@@ -1227,12 +1264,75 @@ mod tests {
         let engine = idle_engine();
         let target = engine.target().unwrap();
         for _ in 0..3 {
-            assert!(!engine.probe_failed(&target));
-            assert!(!engine.probe_failed(&target));
+            assert!(!engine.probe_failed(&target, Instant::now()));
+            assert!(!engine.probe_failed(&target, Instant::now()));
             assert!(engine.events_connected(&target));
         }
-        assert!(!engine.probe_failed(&target), "never three in a row");
+        assert!(!engine.probe_failed(&target, Instant::now()), "never three in a row");
         assert!(engine.expected.load(Ordering::Relaxed));
+    }
+
+    #[tokio::test]
+    async fn an_open_event_stream_cannot_hide_a_frozen_engine() {
+        let mut engine = idle_engine();
+        engine.backend.daemon_alive = Box::new(|_| Box::pin(async { Some(true) }));
+        let target = engine.target().unwrap();
+        engine.seen_running(&target);
+        assert!(engine.events_connected(&target));
+        let answer = *engine.last_answer.lock().unwrap();
+        assert!(engine.cached_running(&target));
+        assert_eq!(*engine.last_answer.lock().unwrap(), answer);
+        *engine.last_answer.lock().unwrap() = Some(Instant::now() - ANSWER_TTL);
+        assert!(!engine.cached_running(&target));
+
+        for attempt in 1..=3 {
+            assert_eq!(engine.probe_failed(&target, Instant::now()), attempt == 3);
+            assert!(!engine.unresponsive());
+            assert!(!engine.cached_running(&target));
+        }
+        assert!(!engine.confirm_down(&target).await);
+        assert!(engine.unresponsive());
+        assert!(engine.events_live.load(Ordering::Relaxed));
+        assert!(engine.holds("test"));
+        assert!(!engine.try_sleep(Duration::ZERO));
+
+        engine.seen_running(&target);
+        assert!(engine.cached_running(&target));
+        assert!(!engine.unresponsive());
+        assert_eq!(engine.probe_failures.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn a_late_timeout_cannot_overwrite_a_reconnect_or_a_switch() {
+        let engine = idle_engine();
+        let target = engine.target().unwrap();
+        let started = Instant::now() - Duration::from_secs(1);
+        assert!(engine.events_connected(&target));
+        assert!(!engine.probe_failed(&target, started));
+        assert!(engine.cached_running(&target));
+        engine.select("other".into());
+        assert!(!engine.probe_failed(&target, Instant::now()));
+        assert!(!engine.cached_running(&target));
+        assert_eq!(engine.probe_failures.load(Ordering::Relaxed), 0);
+        assert!(!engine.unresponsive());
+    }
+
+    #[tokio::test]
+    async fn closing_the_window_during_a_stall_does_not_disable_idle_forever() {
+        let mut engine = watched_engine("test", 0);
+        engine.backend.daemon_alive = Box::new(|_| Box::pin(async { Some(true) }));
+        let target = engine.target().unwrap();
+        for _ in 0..3 {
+            engine.probe_failed(&target, Instant::now());
+        }
+        assert!(!engine.confirm_down(&target).await);
+        engine.window_closed();
+        engine.backend.count = Box::new(|_| Box::pin(async { None }));
+        engine.idle_step(Duration::ZERO).await;
+        assert!(engine.unresponsive() && engine.holds("test"));
+        engine.backend.count = Box::new(|_| Box::pin(async { Some(0) }));
+        engine.idle_step(Duration::ZERO).await;
+        assert!(engine.is_asleep() && !engine.holds("test"));
     }
 
     #[tokio::test]
@@ -1244,7 +1344,7 @@ mod tests {
         assert!(engine.holds("test"));
 
         for _ in 0..6 {
-            if engine.probe_failed(&target) {
+            if engine.probe_failed(&target, Instant::now()) {
                 assert!(!engine.confirm_down(&target).await);
             }
         }

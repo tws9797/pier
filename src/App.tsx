@@ -88,6 +88,7 @@ export default function App() {
   const { containers = [], images = [], volumes = [] } = current;
 
   const up = status?.engineRunning ?? false;
+  const unresponsive = status?.engineUnresponsive ?? false;
   /** The engine was let go while idle and is being started again for this window. */
   const waking = !up && (status?.sleeping ?? false);
 
@@ -117,7 +118,7 @@ export default function App() {
             }
             if (s.engineRunning || s.distro !== distroNow.current) setStartFailure(null);
             setStatusError(null);
-            if (!s.engineRunning || s.distro !== distroNow.current) setLoaded(NOTHING);
+            if ((!s.engineRunning && !s.engineUnresponsive) || s.distro !== distroNow.current) setLoaded(NOTHING);
           }, (e) => setStatusError(api.errorText(e)));
         } while (run.again);
       } finally {
@@ -327,6 +328,10 @@ export default function App() {
   };
   const toggleEngine = async () => {
     if (!distro || busy) return;
+    if (unresponsive) {
+      setRequest({ distro, shutdown: false, warning: "Docker is not responding. Stopping it may interrupt running containers." });
+      return;
+    }
     if (!up) return engineAction("starting", () => api.startEngine(distro));
     // Never infer "idle" from an empty, filtered or stale list on screen.
     setBusy("checking");
@@ -373,7 +378,7 @@ export default function App() {
     busy === "starting" ? "Starting…" : busy === "stopping" ? "Stopping…" : busy === "switching" ? "Switching…" :
     busy === "checking" || busy === "refreshing" ? "Checking…" :
     !status ? statusError ? "Unavailable" : "Checking…" : !distro ? "Setup needed" :
-    up ? "Running" : waking ? "Waking…" : "Stopped";
+    unresponsive ? "Unresponsive" : up ? "Running" : waking ? "Waking…" : "Stopped";
   const picker = {
     busy: busy !== null || waking,
     refreshing: busy === "refreshing",
@@ -411,26 +416,26 @@ export default function App() {
 
         <div className="engine">
           <div className="engine-line">
-            <span className={"dot " + (busy || waking ? "pending" : up ? "on" : "off")} />
-            <span className="engine-state">{engineLabel}</span>
+            <span className={"dot " + (busy || waking || unresponsive ? "pending" : up ? "on" : "off")} />
+            <span className="engine-state" role="status">{engineLabel}</span>
             {up && status?.version && <span className="muted">v{status.version}</span>}
           </div>
           <div className="muted engine-distro" title={distro ?? undefined}>
             {status ? distro ?? (status.distros.length ? "Choose a distro" : "No WSL 2 distro") : ""}
           </div>
           <button className="btn block" disabled={!status?.distro || busy !== null || waking || installing} onClick={() => toggleEngine()}>
-            {up ? "Stop engine" : "Start engine"}
+            {up || unresponsive ? "Stop engine" : "Start engine"}
           </button>
         </div>
       </aside>
 
-      <main className="main" inert={busy === "checking" || busy === "stopping" || busy === "switching" || installing}>
+      <main className="main" inert={(unresponsive && view !== "settings") || busy === "checking" || busy === "stopping" || busy === "switching" || installing}>
         {/* Retain the filter, selected row, tab and search, but release the
             stream, stats and keyboard listeners while the list is away. */}
-        {up && distro && current.containers && (
+        {(up || unresponsive) && distro && current.containers && (
           <Activity mode={view === "containers" ? "visible" : "hidden"} key={distro}>
             <ErrorBoundary>
-              <Containers distro={distro} views={containerViews} containers={containers} pending={pending} act={act} onError={setError}
+              <Containers distro={distro} unresponsive={unresponsive} views={containerViews} containers={containers} pending={pending} act={act} onError={setError}
                 onImages={() => setView("images")} onSettings={() => setView("settings")} />
             </ErrorBoundary>
           </Activity>
@@ -456,7 +461,9 @@ export default function App() {
           />
         ) : waking ? (
           <Empty title="Waking the Docker engine…" hint="Pier let it rest while nothing was running. It will be back in a few seconds." />
-        ) : !up ? (
+        ) : unresponsive && !current[view] ? (
+          <Empty title="Docker is not responding" hint="Pier will retry automatically." />
+        ) : !up && !unresponsive ? (
           setup
         ) : !current[view] && current.errors[view] ? (
           <Empty title={`Could not load ${view}`} hint={current.errors[view]}>
@@ -476,7 +483,10 @@ export default function App() {
       {request && request.distro === distro && (
         <StopDialog request={request} cancel={() => setRequest(null)} confirm={() => stop(request.distro, request.shutdown)} />
       )}
-      {staleList && !error && !statusError && !installing && (
+      {unresponsive && view !== "settings" && current[view] && !request && !error && !statusError && !installing && (
+        <div className="toast" role="alert">Docker is not responding. Showing the last known {view} while Pier retries.</div>
+      )}
+      {!unresponsive && staleList && !error && !statusError && !installing && (
         <div className="toast" role="alert">
           Showing the last known {staleList}. {current.errors[staleList]}{" "}
           <button className="btn small" onClick={() => refresh(staleList)}>Try again</button>
