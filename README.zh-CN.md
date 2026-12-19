@@ -69,7 +69,7 @@ docker --host npipe:////./pipe/pier_docker ps
 | 关闭窗口 | Pier 留在托盘，点击托盘图标可重新打开。 |
 | Stop engine | 空闲时直接停止。检测到活动或无法确认状态时会二次确认。请同时检查 WSL 终端里的任务。 |
 | Stop engine and shut down distro | 结束目标发行版内的全部进程，包括编辑器和终端。请先保存工作。 |
-| Memory limit | 修改所有 WSL2 发行版共用的内存上限，在虚拟机下次启动时生效。 |
+| Memory limit | 显示所有 WSL2 发行版共用的已保存上限，在虚拟机下次启动时生效。选 WSL default 可恢复默认值。 |
 
 卸载前，先在 Pier 设置里恢复 Docker 上下文，按需还原 WSL 内存上限。然后从托盘选择 **Quit**，到 Windows「设置 → 应用 → 已安装的应用」卸载 Pier。
 

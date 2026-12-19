@@ -1278,8 +1278,7 @@ async fn watch_events(app: AppHandle, engine: Arc<Engine>) {
                 // Health checks fire exec_* events every few seconds.
                 let action = event["Action"].as_str().unwrap_or("");
                 if event["Type"] == "container" && !action.starts_with("exec_") {
-                    // The idle monitor counts running containers again.
-                    engine.count_stale.store(true, Ordering::Relaxed);
+                    engine.container_event(&target, action);
                 }
                 if !action.starts_with("exec_") {
                     let _ = app.emit("docker-event", json!({ "type": event["Type"], "action": action, "id": event["Actor"]["ID"] }));

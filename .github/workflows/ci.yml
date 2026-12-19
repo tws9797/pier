@@ -46,6 +46,14 @@ jobs:
       - run: cargo test --lib --locked
         working-directory: src-tauri
 
+      - name: Verify WSL 2 memory limits in a disposable VM
+        if: github.event_name == 'push' && github.ref == 'refs/heads/test/1.0.0-rc.1'
+        working-directory: src-tauri
+        env:
+          PIER_RUNNER: ${{ runner.environment }}
+        timeout-minutes: 5
+        run: cargo test --lib --locked wslconfig::tests::real_wsl2_memory_limits -- --ignored --exact --nocapture
+
       # Test builds have no public release URL. Use the exact commits and
       # separate output directories, sharing only Cargo's build cache.
       - name: Build upgrade baselines

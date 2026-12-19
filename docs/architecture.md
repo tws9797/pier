@@ -33,6 +33,11 @@ Things worth knowing:
   rule lives in `src-tauri/src/engine.rs`. "Keep the engine running when
   nothing is using it" in Settings turns this off; the choice is saved in
   `config.json` as `keepRunning`.
+- Container starts and exits reset the idle clock, even if a short job runs
+  entirely between checks. Pier checks every 30 seconds by default. At the
+  deadline it asks Docker to confirm a cached zero before releasing anything.
+  A failed count, a count still in progress or a newer container event keeps
+  the hold in place. The next check can try again.
 - Pier never stops Docker by itself. Only Stop in the window (and "Stop
   engine and shut down distro") does. Going to sleep lets go of Pier's own
   WSL session and event stream and nothing else, because Pier cannot see
@@ -92,10 +97,11 @@ Things worth knowing:
   Docker.DockerCLI` installs the CLI on its own, without Docker Desktop).
 - "Memory limit" in Settings is the `memory` line under `[wsl2]` in
   `%UserProfile%\.wslconfig` (`src-tauri/src/wslconfig.rs`). It is WSL's
-  setting, for all distros together, not Pier's: Pier changes that one line
-  and leaves the rest of the file alone. WSL reads it when its virtual
-  machine starts, so a change applies once every distro has stopped; Pier
-  does not run `wsl --shutdown` for you.
+  setting for all distros together. Clearing it restores the WSL default.
+  Pier edits the memory entries and preserves the other settings. WSL reads
+  the file on its next VM startup. Pier never shuts down WSL to apply it.
+  On the rc.1 branch, CI uses a disposable Windows runner to compare Linux
+  `MemTotal` before and after VM restarts at 2 GB, 4 GB and the default.
 - Updates (`src-tauri/src/update.rs`): checks are manual unless the user
   enables `autoCheckUpdates` in Settings. The UI and backend both require
   that preference for automatic checks. Pier shows a dot on Settings when

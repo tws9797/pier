@@ -111,8 +111,9 @@ pub struct Engine {
     connections: Mutex<HashMap<String, usize>>,
     /// Running containers, as of the last count.
     running: AtomicUsize,
-    /// A container event arrived since the last count.
-    pub count_stale: AtomicBool,
+    /// A count stays stale until its answer arrives without a newer event.
+    count_stale: AtomicBool,
+    count_revision: AtomicU64,
     /// Last moment something needed the engine.
     activity: Mutex<Instant>,
     /// See the module comment.
@@ -234,6 +235,7 @@ impl Engine {
             connections: Mutex::new(HashMap::new()),
             running: AtomicUsize::new(0),
             count_stale: AtomicBool::new(true),
+            count_revision: AtomicU64::new(0),
             activity: Mutex::new(Instant::now()),
             gate: Mutex::new(()),
             starting: tokio::sync::Mutex::new(()),
@@ -448,7 +450,7 @@ impl Engine {
         // The stream may still be open. Only its reader knows when it
         // disconnects. Keep it registered so it works again after a thaw.
         self.up.store(false, Ordering::Relaxed);
-        self.count_stale.store(true, Ordering::Relaxed);
+        self.invalidate_count();
         false
     }
 
@@ -506,7 +508,9 @@ impl Engine {
         }
         self.adopted(&target.distro);
         self.up.store(true, Ordering::Relaxed);
-        self.count_stale.store(true, Ordering::Relaxed);
+        self.invalidate_count();
+        // A disconnected stream may have missed an entire container run.
+        self.touch();
         self.events_live.store(true, Ordering::Relaxed);
         true
     }
@@ -549,7 +553,7 @@ impl Engine {
         self.up.store(false, Ordering::Relaxed);
         self.events_live.store(false, Ordering::Relaxed);
         self.sleeping.store(false, Ordering::Relaxed);
-        self.count_stale.store(true, Ordering::Relaxed);
+        self.invalidate_count();
         // The keep-alive is not touched here: whether to let go of a distro
         // is each caller's decision, and for a distro that is merely being
         // switched away from the answer is often no.
@@ -627,7 +631,7 @@ impl Engine {
         self.halted.lock().unwrap().remove(&distro);
         self.adopted(&distro);
         self.sleeping.store(false, Ordering::Relaxed);
-        self.count_stale.store(true, Ordering::Relaxed);
+        self.invalidate_count();
         self.touch();
         self.expected.store(true, Ordering::Relaxed);
         self.up.store(true, Ordering::Relaxed);
@@ -861,20 +865,46 @@ impl Engine {
         self.running.load(Ordering::Relaxed)
     }
 
-    /// Counts running containers again if a container event arrived since
-    /// the last count. On failure the count stays stale, which blocks sleep.
-    async fn recount(&self) {
-        if !self.count_stale.swap(false, Ordering::Relaxed) {
+    // Called under the gate, like the decision to trust a count.
+    fn invalidate_count(&self) {
+        self.count_stale.store(true, Ordering::Relaxed);
+        self.count_revision.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn container_event(&self, target: &Target, action: &str) {
+        let _gate = self.gate.lock().unwrap();
+        if !self.is_current(target) || !self.events_live.load(Ordering::Relaxed) {
             return;
         }
+        self.invalidate_count();
+        // A short run can start and finish between two idle checks. In
+        // particular, count the full idle interval from the last exit.
+        if matches!(action, "start" | "die" | "stop" | "restart" | "pause" | "unpause") {
+            self.touch();
+        }
+    }
+
+    async fn recount(&self) {
         let Ok(target) = self.target() else { return };
+        let revision = {
+            let _gate = self.gate.lock().unwrap();
+            if !self.is_current(&target) || !self.events_live.load(Ordering::Relaxed) {
+                return;
+            }
+            // A switch during the request must not release the old distro
+            // on the strength of an earlier zero.
+            self.count_stale.store(true, Ordering::Relaxed);
+            self.count_revision.load(Ordering::Relaxed)
+        };
         let counted = (self.backend.count)(target.distro.clone()).await;
         let _gate = self.gate.lock().unwrap();
-        if !self.is_current(&target) || !self.events_live.load(Ordering::Relaxed) {
+        if !self.is_current(&target) || !self.events_live.load(Ordering::Relaxed)
+            || self.count_revision.load(Ordering::Relaxed) != revision {
             return;
         }
         if let Some(running) = counted {
             self.running.store(running, Ordering::Relaxed);
+            self.count_stale.store(false, Ordering::Relaxed);
             // The window may have closed during a stall. Its polls have
             // stopped, but this fresh count also proves Docker recovered.
             if self.unresponsive() {
@@ -882,8 +912,6 @@ impl Engine {
                 self.up.store(true, Ordering::Relaxed);
                 self.touch();
             }
-        } else {
-            self.count_stale.store(true, Ordering::Relaxed);
         }
     }
 
@@ -998,14 +1026,18 @@ impl Engine {
         if !self.events_live.load(Ordering::Relaxed) {
             return;
         }
-        if !self.in_use() {
-            self.recount().await; // only after a container event or a stale count
+        // The event stream can lag or stall. Confirm a cached zero with
+        // Docker at the deadline, without polling it on every idle tick.
+        let due = !self.keeps_running() && self.running_now() == 0
+            && self.activity.lock().unwrap().elapsed() >= idle_after;
+        if !self.in_use() && (due || self.count_stale.load(Ordering::Relaxed)) {
+            self.recount().await;
         }
         if self.in_use() || self.count_stale.load(Ordering::Relaxed) || self.running_now() > 0 {
             self.touch();
             return;
         }
-        if self.try_sleep(idle_after) {
+        if due && self.try_sleep(idle_after) {
             self.release_asleep().await;
         }
     }
@@ -1739,11 +1771,72 @@ mod tests {
         assert!(engine.try_sleep(Duration::ZERO));
     }
 
-    #[test]
-    fn a_container_event_during_the_count_cancels_sleep() {
+    #[tokio::test]
+    async fn a_container_event_during_the_count_cancels_sleep() {
+        let mut engine = idle_engine();
+        let release = Arc::new(tokio::sync::Notify::new());
+        let gate = release.clone();
+        engine.backend.count = Box::new(move |_| {
+            let gate = gate.clone();
+            Box::pin(async move {
+                gate.notified().await;
+                Some(0)
+            })
+        });
+        let check = engine.idle_step(Duration::ZERO);
+        tokio::pin!(check);
+        tokio::select! {
+            biased;
+            _ = &mut check => panic!("the count should still be pending"),
+            _ = std::future::ready(()) => {}
+        }
+        engine.container_event(&engine.target().unwrap(), "start");
+        release.notify_one();
+        check.await;
+        assert!(engine.count_stale.load(Ordering::Relaxed));
+        assert!(!engine.is_asleep());
+    }
+
+    #[tokio::test]
+    async fn the_last_exit_starts_a_full_idle_interval_even_between_counts() {
         let engine = idle_engine();
+        let target = engine.target().unwrap();
+        let timeout = Duration::from_secs(300);
+        *engine.activity.lock().unwrap() = Instant::now() - timeout;
+        engine.container_event(&target, "die");
+        engine.idle_step(timeout).await;
+        assert!(!engine.is_asleep());
+        assert!(!engine.count_stale.load(Ordering::Relaxed));
+        *engine.activity.lock().unwrap() = Instant::now() - timeout;
+        engine.idle_step(timeout).await;
+        assert!(engine.is_asleep());
+    }
+
+    #[tokio::test]
+    async fn a_cached_zero_is_not_enough_to_release_a_distro() {
+        for actual in [Some(1), None] {
+            let mut engine = idle_engine();
+            engine.backend.count = Box::new(move |_| Box::pin(async move { actual }));
+            engine.idle_step(Duration::ZERO).await;
+            assert!(!engine.is_asleep(), "fresh count: {actual:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_count_in_flight_is_not_proof_of_idleness_during_a_switch() {
+        let mut engine = idle_engine();
+        engine.hold_keepalive("test");
         engine.count_stale.store(true, Ordering::Relaxed);
-        assert!(!engine.try_sleep(Duration::ZERO));
+        engine.backend.count = Box::new(|_| Box::pin(std::future::pending()));
+        let check = engine.idle_step(Duration::ZERO);
+        tokio::pin!(check);
+        tokio::select! {
+            biased;
+            _ = &mut check => panic!("the count should still be pending"),
+            _ = std::future::ready(()) => {}
+        }
+        engine.select("other".into());
+        assert!(engine.holds("test"));
     }
 
     #[test]

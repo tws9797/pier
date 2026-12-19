@@ -62,9 +62,8 @@ fn encode(text: &str, encoding: Encoding) -> Vec<u8> {
 }
 
 /// The file's text and how it is stored, or "" if there is no file.
-fn read() -> Result<(String, Encoding), String> {
-    let path = path()?;
-    match std::fs::read(&path) {
+fn read(path: &Path) -> Result<(String, Encoding), String> {
+    match std::fs::read(path) {
         Ok(bytes) => decode(&bytes).ok_or_else(|| format!("{} is not a text file Pier can read (UTF-8, or UTF-16 as Windows writes it)", path.display())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((String::new(), Encoding::Utf8)),
         Err(e) => Err(format!("Could not read {}: {e}", path.display())),
@@ -97,17 +96,24 @@ fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 pub fn memory() -> Result<Memory, String> {
-    let limit = limit_in(&read()?.0);
+    memory_at(&path()?)
+}
+
+fn memory_at(path: &Path) -> Result<Memory, String> {
+    let limit = limit_in(&read(path)?.0);
     Ok(Memory { limit_gb: limit.as_deref().and_then(whole_gb), limit, total_gb: total_gb() })
 }
 
 /// Sets the limit to `gb` gigabytes, or removes it.
 pub fn set_memory(gb: Option<u32>) -> Result<Memory, String> {
+    set_memory_at(&path()?, gb)
+}
+
+fn set_memory_at(path: &Path, gb: Option<u32>) -> Result<Memory, String> {
     if gb.is_some_and(|gb| gb == 0 || gb > total_gb().max(1)) {
         return Err("That is not an amount of memory this PC has".into());
     }
-    let (before, encoding) = read()?;
-    let path = path()?;
+    let (before, encoding) = read(path)?;
     // WSL takes a carriage return on its own for a line break. Pier does
     // not, and would put the limit where WSL does not look for it.
     if before.replace("\r\n", "\n").contains('\r') {
@@ -115,10 +121,10 @@ pub fn set_memory(gb: Option<u32>) -> Result<Memory, String> {
     }
     let after = with_limit(&before, gb.map(|gb| format!("{gb}GB")).as_deref());
     if after != before {
-        write(&path, &encode(&after, encoding))
+        write(path, &encode(&after, encoding))
             .map_err(|e| format!("Could not write {}: {e}", path.display()))?;
     }
-    memory()
+    memory_at(path)
 }
 
 // How WSL reads the file (src/shared/configfile/configfile.cpp and
@@ -273,45 +279,56 @@ fn whole_gb(value: &str) -> Option<u32> {
 /// changed: other settings, comments, blank lines and line endings stay.
 fn with_limit(text: &str, limit: Option<&str>) -> String {
     let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
-    let mut out: Vec<String> = Vec::new();
+    let mut out = String::new();
+    // entries() parses logical settings without their line endings. Copy
+    // the original physical lines so an edit never normalizes other keys.
+    let mut lines = text.split_inclusive('\n');
     let mut inside = false;
     let mut header = None; // where the first [wsl2] line ended up
     let mut written = false;
     for entry in entries(text) {
+        let raw = lines.by_ref().take(entry.len()).collect::<String>();
         let first = entry[0].trim_start_matches(MARK);
         if let Some(name) = section(first) {
             inside = name.eq_ignore_ascii_case("wsl2");
             if inside && header.is_none() {
-                header = Some(out.len());
+                header = Some(out.len() + raw.len());
             }
         } else if inside && memory_value(first).is_some() {
             // The first one becomes the new limit; any others go, so there
             // is no second one to disagree with it. Lines its value went on
             // on go with it.
             if let (Some(limit), false) = (limit, written) {
-                out.push(format!("memory={limit}"));
+                out.push_str(&format!("memory={limit}"));
+                if raw.ends_with("\r\n") {
+                    out.push_str("\r\n");
+                } else if raw.ends_with('\n') {
+                    out.push('\n');
+                }
                 written = true;
             }
             continue;
         }
-        out.extend(entry.into_iter().map(String::from));
+        out.push_str(&raw);
     }
     if let (Some(limit), false) = (limit, written) {
         match header {
-            Some(at) => out.insert(at + 1, format!("memory={limit}")),
+            Some(at) => {
+                let separator = if out[..at].ends_with('\n') { "" } else { newline };
+                out.insert_str(at, &format!("{separator}memory={limit}{newline}"));
+            }
             None => {
-                if out.last().is_some_and(|last| !last.trim().is_empty()) {
-                    out.push(String::new());
+                if !out.is_empty() && !out.ends_with('\n') {
+                    out.push_str(newline);
                 }
-                out.push("[wsl2]".into());
-                out.push(format!("memory={limit}"));
+                if out.lines().last().is_some_and(|last| !last.trim().is_empty()) {
+                    out.push_str(newline);
+                }
+                out.push_str(&format!("[wsl2]{newline}memory={limit}{newline}"));
             }
         }
     }
-    if out.is_empty() {
-        return String::new();
-    }
-    out.join(newline) + newline
+    out
 }
 
 #[cfg(windows)]
@@ -359,6 +376,17 @@ mod tests {
         assert_eq!(limit_in(&after).as_deref(), Some("8GB"));
         // Taking it out again removes the line and nothing else.
         assert_eq!(with_limit(&after, None), before.replace("Memory = 4GB   \r\n", ""));
+    }
+
+    #[test]
+    fn editing_memory_preserves_unrelated_line_endings_and_the_final_line() {
+        let text = "[wsl2]\r\nprocessors=4\nmemory=2GB\r\n[experimental]\nautoMemoryReclaim=gradual";
+        assert_eq!(with_limit(text, Some("4GB")), text.replace("2GB", "4GB"));
+        assert_eq!(with_limit(text, None), text.replace("memory=2GB\r\n", ""));
+        let untouched = "[wsl2]\nprocessors=4";
+        assert_eq!(with_limit(untouched, None), untouched);
+        let inserted = with_limit(untouched, Some("2GB"));
+        assert_eq!(with_limit(&inserted, None), untouched);
     }
 
     #[test]
@@ -464,16 +492,15 @@ mod tests {
         assert_eq!(decode(&[b'[', 0xC3]), None);
     }
 
-    /// On real files, in a folder standing in for the user's. Ignored in
-    /// the ordinary run because it changes USERPROFILE for the process:
-    /// `cargo test --lib real_files -- --ignored`.
+    /// Use an explicit path so parallel tests never see a fake USERPROFILE.
+    #[cfg(windows)]
     #[test]
-    #[ignore]
     fn real_files_are_saved_in_place_and_in_their_encoding() {
-        let home = std::env::temp_dir().join(format!("pier-wslconfig-{}", std::process::id()));
-        std::fs::create_dir_all(&home).unwrap();
-        std::env::set_var("USERPROFILE", &home);
+        let folder = tempfile::tempdir().unwrap();
+        let home = folder.path();
         let file = home.join(".wslconfig");
+        let memory = || memory_at(&file);
+        let set_memory = |gb| set_memory_at(&file, gb);
 
         // No file yet.
         assert_eq!(memory().unwrap().limit, None);
@@ -501,6 +528,24 @@ mod tests {
         std::fs::write(&file, [0xFF, 0xFE, b'[']).unwrap();
         assert!(memory().is_err() && set_memory(Some(1)).is_err());
         assert_eq!(std::fs::read(&file).unwrap(), [0xFF, 0xFE, b'[']);
-        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    /// The VM is shared by all WSL 2 distros. Only the disposable Windows
+    /// runner may boot it with these files. Never change the developer's VM.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "needs an empty GitHub-hosted Windows VM with WSL 2"]
+    fn real_wsl2_memory_limits() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join(".wslconfig");
+        for (name, gb) in [("two", Some(2)), ("four", Some(4)), ("reset", None)] {
+            assert_eq!(set_memory_at(&file, gb).unwrap().limit_gb, gb);
+            std::fs::copy(&file, folder.path().join(name)).unwrap();
+        }
+        let status = std::process::Command::new("pwsh")
+            .args(["-NoProfile", "-NonInteractive", "-File", "../scripts/test-wsl-memory.ps1"])
+            .arg(folder.path())
+            .status().unwrap();
+        assert!(status.success(), "WSL 2 memory verification failed: {status}");
     }
 }

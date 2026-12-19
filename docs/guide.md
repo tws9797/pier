@@ -120,6 +120,7 @@ the previous context, or `default` if that context is gone.
 | Containers are missing | Clear the filter, check the sidebar distribution and compare the Windows CLI's `docker context show` with Settings. |
 | A volume is in use | Check **Inspect → Mounts** for stopped containers as well as running ones. |
 | Memory stays allocated | Close unused WSL shells. See [idle behavior](architecture.md) before stopping an engine. |
+| Saved memory limit seems unchanged | Settings shows the saved value. WSL 2 reads it on the next VM start. In a running distro, check `grep MemTotal /proc/meminfo`. Linux reserves some memory, so the value is slightly lower than the limit. |
 | Update fails | Leave the current install in place and download the latest setup file from the release page. Versions before 0.1.7 require one manual upgrade. |
 
 ## Local diagnostics

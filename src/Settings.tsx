@@ -46,12 +46,11 @@ function MemoryLimit({ onError }: { onError: (e: string) => void }) {
     <section>
       <h2>Memory limit</h2>
       <p className="muted">
-        WSL runs all distros in one virtual machine. Without a limit it may grow to half of this PC's memory (
-        {Math.floor(memory.totalGb / 2)} of {memory.totalGb} GB) and is slow to give it back. The limit is for WSL as a
-        whole, not only for Docker.
+        All WSL 2 distros share this limit, including Docker. The setting below is saved in
+        {" "}<code>.wslconfig</code>. A running virtual machine may still have the previous limit.
       </p>
       <select aria-label="Memory limit for WSL" value={value} disabled={saving} onChange={(e) => change(e.target.value)}>
-        <option value="none">No limit</option>
+        <option value="none">WSL default{memory.totalGb ? ` (about ${memory.totalGb / 2} GB)` : ""}</option>
         {custom && <option value="custom">{memory.limit}</option>}
         {offered.map((gb) => (
           <option key={gb} value={gb}>
@@ -60,9 +59,8 @@ function MemoryLimit({ onError }: { onError: (e: string) => void }) {
         ))}
       </select>
       <p className="muted note">
-        {changed ? "Saved to .wslconfig in your user folder. " : ""}A change applies the next time WSL starts, which is
-        once every distro has stopped. Running <code>wsl --shutdown</code> in PowerShell does that at once; it stops
-        everything running in every distro.
+        {changed ? "Saved. " : ""}Changes take effect when the WSL 2 virtual machine next starts.
+        Pier leaves running projects alone. Save your work before restarting WSL.
       </p>
     </section>
   );
