@@ -1180,7 +1180,7 @@ async fn watch_events(app: AppHandle, engine: Arc<Engine>) {
     // The target the failures in `backoff` were counted against.
     let mut watched: Option<engine::Target> = None;
     loop {
-        tokio::time::sleep(backoff.retry).await;
+        engine.wait_for_events(backoff.retry).await;
         if !engine.expected.load(Ordering::Relaxed) {
             backoff.reset();
             continue;

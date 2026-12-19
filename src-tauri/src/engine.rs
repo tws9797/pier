@@ -25,7 +25,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use hyper::Method;
-use crate::wsl::Session as Child;
+use crate::wsl::{Session as Child, StartProbe};
 
 use crate::{docker, wsl};
 
@@ -65,6 +65,9 @@ pub struct Engine {
     /// has not been stopped or put to sleep since. The event watcher keeps
     /// (re)connecting only while this holds.
     pub expected: AtomicBool,
+    /// One watcher. A wake that finishes before it starts waiting still
+    /// leaves a permit, so it can attach without a polling delay.
+    events_needed: tokio::sync::Notify,
     /// The engine answered recently.
     pub up: AtomicBool,
     /// The event stream is open. This alone says nothing about responsiveness.
@@ -133,7 +136,7 @@ type Task<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 /// The few things the engine state machine does to the outside world, kept
 /// behind functions so the tests can stand in for WSL and Docker.
 pub struct Backend {
-    start: Box<dyn Fn(String) -> Task<Result<(), String>> + Send + Sync>,
+    start: Box<dyn Fn(String) -> Task<Result<StartProbe, String>> + Send + Sync>,
     stop: Box<dyn Fn(String) -> Task<Result<(), String>> + Send + Sync>,
     ping: Box<dyn Fn(String) -> Task<bool> + Send + Sync>,
     /// Running containers in a distro's engine, if it answers.
@@ -149,7 +152,7 @@ pub struct Backend {
 impl Backend {
     fn wsl() -> Self {
         Self {
-            start: Box::new(|d| Box::pin(async move { wsl::run_root(&d, wsl::START_ENGINE).await.map(|_| ()) })),
+            start: Box::new(|d| Box::pin(async move { wsl::start_engine(&d).await })),
             stop: Box::new(|d| Box::pin(async move { wsl::run_root(&d, wsl::STOP_ENGINE).await.map(|_| ()) })),
             ping: Box::new(|d| Box::pin(async move { docker::ping(&d).await })),
             count: Box::new(|d| {
@@ -216,6 +219,7 @@ impl Engine {
             keepalive: Mutex::new(HashMap::new()),
             background: Mutex::new(HashMap::new()),
             expected: AtomicBool::new(false),
+            events_needed: tokio::sync::Notify::new(),
             up: AtomicBool::new(false),
             events_live: AtomicBool::new(false),
             last_answer: Mutex::new(None),
@@ -253,12 +257,12 @@ impl Engine {
 
     pub fn hold_keepalive(&self, distro: &str) {
         let mut held = self.keepalive.lock().unwrap();
-        let alive = held.get_mut(distro).is_some_and(|child| match child {
-            Some(c) => still_running(c),
-            None => false,
-        });
-        if !alive {
-            held.insert(distro.to_string(), (self.backend.keepalive)(distro));
+        self.ensure_session(distro, held.entry(distro.to_string()).or_default());
+    }
+
+    fn ensure_session(&self, distro: &str, child: &mut Option<Child>) {
+        if !child.as_mut().is_some_and(still_running) {
+            *child = (self.backend.keepalive)(distro);
         }
     }
 
@@ -395,10 +399,25 @@ impl Engine {
         self.halted.lock().unwrap().remove(distro); // it is running, whoever started it
         self.adopted(distro);
         self.sleeping.store(false, Ordering::Relaxed);
-        self.expected.store(true, Ordering::Relaxed);
-        self.up.store(true, Ordering::Relaxed);
+        self.expect_events();
         self.touch();
         self.hold_keepalive(distro);
+    }
+
+    /// Called under the gate. Repeated status polls must leave a failing
+    /// event stream's reconnect backoff intact.
+    fn expect_events(&self) {
+        self.up.store(true, Ordering::Relaxed);
+        if !self.expected.swap(true, Ordering::Relaxed) {
+            self.events_needed.notify_one();
+        }
+    }
+
+    pub async fn wait_for_events(&self, retry: Duration) {
+        tokio::select! {
+            _ = self.events_needed.notified() => {}
+            _ = tokio::time::sleep(retry), if self.expected.load(Ordering::Relaxed) => {}
+        }
     }
 
     /// The distro is running, but Docker did not answer a probe (it timed
@@ -604,24 +623,32 @@ impl Engine {
             Err(message)
         };
 
-        self.hold_keepalive(&distro);
-        match tokio::time::timeout_at(deadline, (self.backend.start)(distro.clone())).await {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) => return failed(e),
-            Err(_) => return failed(format!("Starting Docker in {distro} took too long")),
-        }
-        loop {
-            if !self.is_current(&target) {
+        // The start command itself holds WSL open. Do not race two WSL
+        // sessions through a cold boot. Reserve the hold now so a switch
+        // can pass it to the background and a stop can cancel it.
+        {
+            let _gate = self.gate.lock().unwrap();
+            // Stop removes the slot before it takes the gate. Keep its
+            // removal and this check-and-insert mutually exclusive.
+            let mut held = self.keepalive.lock().unwrap();
+            if !self.is_current(&target) || self.is_stopping(&distro) {
                 return Err(CANCELLED.into());
             }
-            // Each probe gets whatever time is left, not a budget of its own.
-            match tokio::time::timeout_at(deadline, (self.backend.ping)(distro.clone())).await {
-                Ok(true) => break,
-                Ok(false) => {}
-                Err(_) => return failed("Docker was started but is not answering yet".into()),
-            }
-            if tokio::time::timeout_at(deadline, tokio::time::sleep(Duration::from_millis(250))).await.is_err() {
-                return failed("Docker was started but is not answering yet".into());
+            held.entry(distro.clone()).or_default();
+        }
+        let probe = match tokio::time::timeout_at(deadline, (self.backend.start)(distro.clone())).await {
+            Ok(Ok(probe)) => probe,
+            Ok(Err(e)) => return failed(e),
+            Err(_) => return failed(format!("Starting Docker in {distro} took too long")),
+        };
+        // Only take over a hold that still exists. A stop during the
+        // script removes the slot and must not launch another session.
+        if let Some(child) = self.keepalive.lock().unwrap().get_mut(&distro) {
+            self.ensure_session(&distro, child);
+        }
+        if probe == StartProbe::NeedsPing {
+            if let Err(e) = self.wait_for_ping(&target, deadline).await {
+                return failed(e);
             }
         }
         let _gate = self.gate.lock().unwrap();
@@ -633,9 +660,26 @@ impl Engine {
         self.sleeping.store(false, Ordering::Relaxed);
         self.invalidate_count();
         self.touch();
-        self.expected.store(true, Ordering::Relaxed);
-        self.up.store(true, Ordering::Relaxed);
+        self.expect_events();
         Ok(())
+    }
+
+    async fn wait_for_ping(&self, target: &Target, deadline: tokio::time::Instant) -> Result<(), String> {
+        loop {
+            if !self.is_current(target) {
+                return Err(CANCELLED.into());
+            }
+            // Each probe gets whatever time is left, not a budget of its own.
+            match tokio::time::timeout_at(deadline, (self.backend.ping)(target.distro.clone())).await {
+                Ok(true) => return Ok(()),
+                Ok(false) => {}
+                Err(_) => break,
+            }
+            if tokio::time::timeout_at(deadline, tokio::time::sleep(Duration::from_millis(250))).await.is_err() {
+                break;
+            }
+        }
+        Err("Docker was started but is not answering yet".into())
     }
 
     /// Returns once the engine is ready to be talked to, as far as Pier can
@@ -1074,7 +1118,7 @@ mod tests {
                 let gate = gate.clone();
                 Box::pin(async move {
                     gate.notified().await;
-                    Ok(())
+                    Ok(StartProbe::NeedsPing)
                 })
             }),
             stop: Box::new(|_| Box::pin(async { Ok(()) })),
@@ -1098,6 +1142,26 @@ mod tests {
         });
         tokio::time::sleep(Duration::from_millis(20)).await;
         task
+    }
+
+    #[tokio::test]
+    async fn only_the_start_command_opens_a_session_during_cold_boot() {
+        let (mut engine, release) = engine_with_slow_start("old");
+        let sessions = Arc::new(Mutex::new(Vec::new()));
+        let log = sessions.clone();
+        Arc::get_mut(&mut engine).unwrap().backend.keepalive = Box::new(move |d| {
+            log.lock().unwrap().push(d.to_string());
+            None
+        });
+        let start = begin_start(&engine).await;
+        assert!(engine.holds("old"));
+        assert!(sessions.lock().unwrap().is_empty());
+        engine.select("new".into());
+        release.notify_one();
+        assert_eq!(start.await.unwrap(), Err(CANCELLED.to_string()));
+        assert_eq!(*sessions.lock().unwrap(), ["old"]);
+        assert!(engine.background.lock().unwrap().contains_key("old"));
+        assert!(!engine.holds("new"));
     }
 
     #[tokio::test]
@@ -1134,7 +1198,8 @@ mod tests {
 
     #[tokio::test]
     async fn stopping_during_a_start_wins() {
-        let (engine, release) = engine_with_slow_start("ubuntu");
+        let (mut engine, release) = engine_with_slow_start("ubuntu");
+        Arc::get_mut(&mut engine).unwrap().backend.keepalive = Box::new(|_| panic!("cancelled hold"));
         let start = begin_start(&engine).await;
 
         let stop = tokio::spawn({
@@ -1147,6 +1212,7 @@ mod tests {
 
         assert_eq!(start.await.unwrap(), Err(CANCELLED.to_string()));
         assert!(stop.await.unwrap().is_ok());
+        assert!(!engine.holds("ubuntu"));
         assert!(!engine.up.load(Ordering::Relaxed));
         assert!(!engine.expected.load(Ordering::Relaxed));
     }
@@ -1223,11 +1289,78 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(windows)]
+    #[ignore = "starts Docker in a stopped, disposable PIER_TEST_WAKE_DISTRO with netcat-openbsd"]
+    async fn real_cold_wake() {
+        let distro = std::env::var("PIER_TEST_WAKE_DISTRO").expect("name a disposable WSL 2 distro");
+        assert!(wsl::distros().await.unwrap().usable.contains(&distro));
+        assert!(!wsl::running().await.unwrap().contains(&distro), "the test needs a cold distro");
+        let mut backend = Backend::wsl();
+        backend.ping = Box::new(|_| panic!("expected the start session to confirm /_ping"));
+        let engine = Engine::with_backend(Some(distro.clone()), backend);
+        engine.sleeping.store(true, Ordering::Relaxed);
+        let start = Instant::now();
+        assert!(engine.wake(&distro).await);
+        assert!(engine.up.load(Ordering::Relaxed) && engine.holds(&distro));
+        eprintln!("Docker ready after {:?}", start.elapsed());
+        tokio::time::timeout(Duration::from_secs(1), engine.wait_for_events(Duration::from_secs(60)))
+            .await
+            .expect("missed the wake notification");
+        let reply = docker::send(&distro, Method::GET, "/events", None).await.unwrap();
+        assert!(reply.response.status().is_success());
+        eprintln!("Docker event stream open after {:?}", start.elapsed());
+        drop(reply);
+        engine.drop_all_keepalives();
+    }
+
+    #[tokio::test]
+    async fn a_confirmed_start_wakes_the_event_watcher_without_a_second_wsl_probe() {
+        let mut engine = idle_engine();
+        engine.backend.start = Box::new(|_| Box::pin(async { Ok(StartProbe::Ready) }));
+        engine.backend.ping = Box::new(|_| panic!("the start session already got a Docker reply"));
+        let old = engine.target().unwrap();
+        assert!(engine.try_sleep(Duration::ZERO));
+        assert!(engine.wake("test").await);
+        assert!(engine.up.load(Ordering::Relaxed));
+        assert!(!engine.wants_events(&old));
+        assert!(engine.wants_events(&engine.target().unwrap()));
+        // The watcher could still have been closing the old stream during
+        // the wake. It must get the signal even when it waits afterwards.
+        tokio::time::timeout(Duration::from_secs(1), engine.wait_for_events(Duration::from_secs(60)))
+            .await
+            .expect("the first connection must not wait for retry backoff");
+    }
+
+    #[tokio::test]
+    async fn status_polls_do_not_bypass_event_reconnect_backoff() {
+        let engine = engine_recording_starts("test", Ok(())).0;
+        let target = engine.target().unwrap();
+        engine.seen_running(&target);
+        let wait = || engine.wait_for_events(Duration::from_secs(60));
+        tokio::time::timeout(Duration::from_secs(1), wait()).await.unwrap();
+        engine.events_lost(&target);
+        engine.seen_running(&target);
+        assert!(tokio::time::timeout(Duration::from_millis(30), wait()).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn an_inconclusive_start_needs_a_real_ping_before_reporting_ready() {
+        let mut engine = idle_engine();
+        engine.backend.ping = Box::new(|_| Box::pin(async { false }));
+        engine.start_timeout = Duration::from_millis(50);
+        assert!(engine.try_sleep(Duration::ZERO));
+        assert!(engine.start("test").await.is_err());
+        assert!(!engine.up.load(Ordering::Relaxed));
+        assert!(!engine.expected.load(Ordering::Relaxed));
+        assert!(!engine.holds("test"));
+    }
+
+    #[tokio::test]
     async fn a_start_that_never_answers_gives_up_within_its_budget() {
         let mut engine = Engine::with_backend(
             Some("ubuntu".into()),
             Backend {
-                start: Box::new(|_| Box::pin(async { Ok(()) })),
+                start: Box::new(|_| Box::pin(async { Ok(StartProbe::NeedsPing) })),
                 stop: Box::new(|_| Box::pin(async { Ok(()) })),
             terminate: Box::new(|_| Box::pin(async { Ok(()) })),
                 // Docker accepts the connection and then says nothing.
@@ -1251,7 +1384,7 @@ mod tests {
 
     fn engine_backend_that_never_holds() -> Backend {
         Backend {
-            start: Box::new(|_| Box::pin(async { Ok(()) })),
+            start: Box::new(|_| Box::pin(async { Ok(StartProbe::NeedsPing) })),
             stop: Box::new(|_| Box::pin(async { Ok(()) })),
             terminate: Box::new(|_| Box::pin(async { Ok(()) })),
             ping: Box::new(|_| Box::pin(async { true })),
@@ -1713,7 +1846,7 @@ mod tests {
         // running: Pier cannot see it, so Pier never stops Docker by itself.
         let (engine, _, stopped) = engine_recording_stops("a");
         let mut engine = Arc::into_inner(engine).unwrap();
-        engine.backend.start = Box::new(|_| Box::pin(async { Ok(()) }));
+        engine.backend.start = Box::new(|_| Box::pin(async { Ok(StartProbe::NeedsPing) }));
         engine.backend.terminate = Box::new(|_| panic!("going to sleep must not shut the distro down"));
         engine.window_open.store(false, Ordering::Relaxed);
         let target = engine.target().unwrap();
@@ -1736,7 +1869,7 @@ mod tests {
     async fn a_wake_up_that_gets_in_first_cancels_the_rest_of_the_sleep() {
         let (engine, _, _) = engine_recording_stops("a");
         let mut engine = Arc::into_inner(engine).unwrap();
-        engine.backend.start = Box::new(|_| Box::pin(async { Ok(()) }));
+        engine.backend.start = Box::new(|_| Box::pin(async { Ok(StartProbe::NeedsPing) }));
         engine.window_open.store(false, Ordering::Relaxed);
         let target = engine.target().unwrap();
         engine.seen_running(&target);
@@ -1897,7 +2030,7 @@ mod tests {
                     let gate = gate.clone();
                     Box::pin(async move {
                         gate.notified().await;
-                        Ok(())
+                        Ok(StartProbe::NeedsPing)
                     })
                 }),
                 stop: Box::new(|_| Box::pin(async { Ok(()) })),
@@ -2099,7 +2232,7 @@ mod tests {
         let backend = Backend {
             start: Box::new(move |d| {
                 log.lock().unwrap().push(d);
-                let outcome = outcome.clone();
+                let outcome = outcome.clone().map(|()| StartProbe::NeedsPing);
                 Box::pin(async move { outcome })
             }),
             stop: Box::new(|_| Box::pin(async { Ok(()) })),

@@ -573,18 +573,48 @@ pub fn keepalive(distro: &str) -> Option<Session> {
     Session::spawn(&mut cmd).ok()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StartProbe {
+    Ready,
+    NeedsPing,
+}
+
 /// Starts dockerd. The start command is also bounded inside the distro
 /// (`timeout`, where the distro has it): killing wsl.exe on the Windows side
 /// is not a promise that the command it launched stops, so the command ends
 /// itself before Pier's own 60 s start budget (`Engine::start_timeout`) does.
-pub const START_ENGINE: &str = r#"command -v dockerd >/dev/null 2>&1 || { echo "Docker Engine is not installed in this distro" >&2; exit 1; }
+const START_ENGINE: &str = r#"command -v dockerd >/dev/null 2>&1 || { echo "Docker Engine is not installed in this distro" >&2; exit 1; }
 T=""; command -v timeout >/dev/null 2>&1 && T="timeout 45"
 if [ -d /run/systemd/system ]; then $T systemctl start docker
 else $T service docker start
-fi
+fi >&2
 rc=$?
 [ "$rc" -eq 124 ] && echo "Starting Docker took too long" >&2
-exit $rc"#;
+[ "$rc" -eq 0 ] || exit "$rc"
+S=${PIER_DOCKER_SOCK:-/var/run/docker.sock}
+if [ -n "$T" ] && [ -S "$S" ] && nc -h 2>&1 | grep -q -e '-U'; then
+  printf 'GET /_ping HTTP/1.0\r\nHost: docker\r\nConnection: close\r\n\r\n' |
+    timeout 1 nc -N -U "$S" 2>/dev/null | head -c 4096
+fi
+exit 0"#;
+
+/// Reuse the start session for the first /_ping, saving a second WSL
+/// launch. Only accept a complete, unambiguous Docker reply. Other HTTP
+/// encodings, missing tools and engines still starting use the usual relay.
+pub async fn start_engine(distro: &str) -> Result<StartProbe, String> {
+    run_root(distro, START_ENGINE).await.map(|reply| start_probe(&reply))
+}
+
+fn start_probe(reply: &str) -> StartProbe {
+    if let Some((headers, "OK")) = reply.split_once("\r\n\r\n") {
+        if matches!(headers.lines().next(), Some("HTTP/1.0 200 OK" | "HTTP/1.1 200 OK"))
+            && headers.lines().any(|line| line.eq_ignore_ascii_case("Content-Length: 2"))
+        {
+            return StartProbe::Ready;
+        }
+    }
+    StartProbe::NeedsPing
+}
 
 pub const STOP_ENGINE: &str = r#"if [ -d /run/systemd/system ]; then systemctl stop docker.socket docker
 else service docker stop
@@ -639,6 +669,20 @@ pub fn open_terminal(distro: &str, container: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_complete_docker_ping_confirming_readiness_skips_the_relay() {
+        let ok = "HTTP/1.0 200 OK\r\nApi-Version: 1.47\r\nContent-Length: 2\r\n\r\nOK";
+        assert_eq!(start_probe(ok), StartProbe::Ready);
+        for reply in [
+            "", "OK", "Starting Docker: OK", "HTTP/1.1 200 OK\r\n\r\n",
+            "HTTP/1.0 500 Error\r\nContent-Length: 2\r\n\r\nOK",
+            "HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nO",
+            "HTTP/1.0 200 OK\r\nContent-Length: 20\r\n\r\nOK",
+        ] {
+            assert_eq!(start_probe(reply), StartProbe::NeedsPing, "{reply:?}");
+        }
+    }
 
     /// Needs a real, running WSL distro, so it only runs when asked for:
     /// `PIER_TEST_DISTRO=<name> cargo test -- --ignored`. It starts nothing

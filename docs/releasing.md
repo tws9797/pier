@@ -72,13 +72,29 @@ context alone. The tests create temporary containers with networking disabled
 and never pull images. They check attached commands, piped stdin, output
 after EOF and exit codes. Running `node --test tests/bridge.test.mjs` with
 `PIER_TEST_IMAGE` set tests the installed Pier instead.
-
-To run all ignored tests, use a disposable distribution that also has
-`pgrep` and keep both variables set. Run in a separate test process.
+For the WSL command timeout and state tests, use a running disposable
+distro with `pgrep` and keep `PIER_TEST_DISTRO` set.
 
 ```powershell
-cargo test --lib --locked --manifest-path src-tauri/Cargo.toml -- --ignored --test-threads=1
+cargo test --lib --locked --manifest-path src-tauri/Cargo.toml wsl::tests:: -- --ignored --test-threads=1
 ```
+
+For a cold wake, choose a **stopped disposable** WSL 2 distribution with
+Docker Engine, `timeout` and `netcat-openbsd`. This test starts its Docker
+service, checks that the first WSL command confirms readiness, then opens
+the event stream. It releases its sessions without stopping Docker or WSL.
+
+```powershell
+$env:PIER_TEST_WAKE_DISTRO = "Pier-Wake-Test"
+cargo test --lib --locked --manifest-path src-tauri/Cargo.toml engine::tests::real_cold_wake -- --ignored --exact --nocapture
+```
+
+Compare repeated runs after the distro stops naturally. Record Docker
+readiness and event stream times separately. If a cold launch is unusually
+slow, time a first `wsl.exe -d <name> -u root --exec true` from the same
+stopped state. A systemd user session warning can indicate a delay before
+any Pier code runs inside Linux. The WSL memory test runs separately on
+the disposable CI runner.
 
 Use a disposable Windows environment for installer, upgrade, tray, shell
 and uninstall tests. Check that closing to the tray and reopening leaves

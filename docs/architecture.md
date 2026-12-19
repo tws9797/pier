@@ -33,6 +33,13 @@ Things worth knowing:
   rule lives in `src-tauri/src/engine.rs`. "Keep the engine running when
   nothing is using it" in Settings turns this off; the choice is saved in
   `config.json` as `keepRunning`.
+- During a cold wake, the start command holds WSL open until the keep-alive
+  session can take over. With Unix-socket netcat and `timeout`, the command
+  also tries Docker's `/_ping` in that first session. An inconclusive reply
+  or a missing tool falls back to the regular relay within the same 60 s
+  startup budget. Once Docker answers, Pier signals the event watcher.
+  Reconnecting a dropped stream still uses backoff. CLI requests can go
+  through as soon as Docker is ready, independently of the event stream.
 - Container starts and exits reset the idle clock, even if a short job runs
   entirely between checks. Pier checks every 30 seconds by default. At the
   deadline it asks Docker to confirm a cached zero before releasing anything.
