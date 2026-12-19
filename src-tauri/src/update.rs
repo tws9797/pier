@@ -130,7 +130,9 @@ async fn download_and_start(app: &AppHandle, requested: &str) -> Result<(), Stri
     crate::wsl::start_outliving_pier(&installer, &["/P", "/R", "/UPDATE"]).map_err(|e| failed(e.to_string()))?;
     // Nothing is started after the installer, and ending now ends every
     // wsl.exe of Pier's with it, through the job.
-    let _ = app;
+    // process::exit bypasses Tauri's RunEvent::Exit. Only record the
+    // handoff after the installer has actually started.
+    crate::diagnostics::finish(app, crate::diagnostics::Outcome::Update);
     std::process::exit(0)
 }
 

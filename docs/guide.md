@@ -122,6 +122,31 @@ the previous context, or `default` if that context is gone.
 | Memory stays allocated | Close unused WSL shells. See [idle behavior](architecture.md) before stopping an engine. |
 | Update fails | Leave the current install in place and download the latest setup file from the release page. Versions before 0.1.7 require one manual upgrade. |
 
+## Local diagnostics
+
+If Pier disappeared, reopen it and go to **Settings → Diagnostics**.
+The most recent problem is selected first. Choose a session by its start
+time and use **Copy session details** to copy just that record. Review it
+before sharing. Pier never uploads it.
+
+- **Rust panic** identifies a failure in the desktop backend. When available,
+  the record includes the source filename, line, column and thread type.
+  It omits panic text, full paths, command lines and Docker data.
+- **No exit record** means the next launch found an unfinished session.
+  **Last seen** is an estimate from a once-per-minute timestamp. A forced
+  stop, power loss, crash or failed write can all leave this gap.
+- **Exit** shows the exit code when available. Closing the window keeps Pier
+  in the tray. **Quit** ends the session. Starting an update installer is
+  recorded separately and does not guarantee the installation succeeded.
+
+If the window cannot open, look in
+`%LOCALAPPDATA%\dev.pier.app\diagnostics`. The newest entry in
+`sessions.json` comes first. It keeps up to 20 sessions including the current
+one, with times in Unix milliseconds. The timestamp of `last-seen` tracks
+the running session. An unreadable JSON history is set aside as
+`sessions.invalid` when possible. To clear these files, quit Pier from the
+tray and delete the diagnostics folder. The next launch starts a new history.
+
 ## Uninstall
 
 If you enabled the Windows CLI integration, restore your previous context

@@ -1,5 +1,6 @@
 mod bridge;
 mod context;
+mod diagnostics;
 mod docker;
 mod engine;
 mod startup;
@@ -1396,6 +1397,7 @@ fn show_main(app: &AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let mut exit_code = None;
     tauri::Builder::default()
         // First, so a second launch ends before it sets anything up. Two
         // copies would each run an engine controller with its own keep-alive
@@ -1411,6 +1413,8 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
+            let hidden = std::env::args_os().any(|arg| arg == startup::HIDDEN);
+            diagnostics::install(app.handle(), hidden);
             // Before anything is started: whatever Pier starts must end with it.
             wsl::end_children_with_pier();
             let config_path = app.path().app_config_dir()?.join("config.json");
@@ -1451,7 +1455,7 @@ pub fn run() {
             // The window is not created by the configuration but here, so that
             // a start at sign-in (`--hidden`) can do without one: just the tray
             // icon and the pipe, until the icon is clicked.
-            if std::env::args().any(|arg| arg == startup::HIDDEN) {
+            if hidden {
                 engine.window_closed();
                 // No window will ask for the status, so ask once here: if the
                 // engine is already up it is taken charge of (kept awake,
@@ -1501,6 +1505,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            diagnostics::recent_sessions,
             status,
             set_distro,
             set_keep_running,
@@ -1527,11 +1532,10 @@ pub fn run() {
         // Closing the window lets it be destroyed, but Pier (tray icon and
         // bridge) keeps running: only Quit in the tray menu, which passes an
         // exit code, ends the process.
-        .run(|_app, event| {
-            if let RunEvent::ExitRequested { api, code, .. } = event {
-                if code.is_none() {
-                    api.prevent_exit();
-                }
-            }
+        .run(move |app, event| match event {
+            RunEvent::ExitRequested { api, code: None, .. } => api.prevent_exit(),
+            RunEvent::ExitRequested { code, .. } => exit_code = code,
+            RunEvent::Exit => diagnostics::finish(app, diagnostics::Outcome::Exit { code: exit_code }),
+            _ => {}
         });
 }

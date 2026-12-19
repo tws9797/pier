@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import * as demo from "./demo";
+import type { Session } from "./diagnostics";
 
 export interface Status {
   distros: string[];
@@ -59,6 +60,8 @@ export interface Volume {
 
 /** Outside the Tauri shell (plain `npm run dev`) the UI runs on sample data. */
 const live = isTauri();
+
+export const recentSessions = () => live ? invoke<Session[]>("recent_sessions") : Promise.resolve<Session[]>([]);
 
 /**
  * Which window this page is in. The backend sets it when it creates the

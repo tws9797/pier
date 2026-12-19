@@ -71,6 +71,9 @@ events, device identifiers, crash reports, container information, logs or
 environment variables. No account is required. Pier talks to Docker locally
 through WSL and saves preferences on your PC.
 
+- **Local diagnostics.** In **Settings → Diagnostics**, review previous
+  sessions and copy one record. Pier keeps up to 20 sessions locally.
+  [How to read an exit record](docs/guide.md#local-diagnostics).
 - **Updates are opt-in.** Automatic checks are off by default, including
   after upgrading from an older version without this setting. In
   **Settings → Updates**, use **Look for updates now** for a one-time check.

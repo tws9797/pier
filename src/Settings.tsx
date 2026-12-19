@@ -4,6 +4,7 @@ import type { Status } from "./api";
 import { Check } from "./ui";
 import { DistroPicker } from "./EngineSetup";
 import { usePulling } from "./Pull";
+import { exitSummary, needsAttention, type Session } from "./diagnostics";
 
 /** Amounts offered as a limit, in GB; those the PC does not have are left out. */
 const LIMITS = [2, 4, 6, 8, 12, 16, 24, 32, 48, 64];
@@ -146,6 +147,58 @@ export function Updates(props: {
 }
 
 export type UpdateAction = "checking" | "installing" | "saving" | null;
+
+function Diagnostics() {
+  const [history, setHistory] = useState<Session[]>([]);
+  const [failed, setFailed] = useState(false);
+  const [selected, setSelected] = useState(0);
+  const [copy, setCopy] = useState("");
+  useEffect(() => {
+    api.recentSessions().then((sessions) => {
+      setHistory(sessions);
+      const incident = sessions.findIndex(needsAttention);
+      setSelected(Math.max(incident, 0));
+    }, () => setFailed(true));
+  }, []);
+  const session = history[selected];
+  return (
+    <section>
+      <h2>Diagnostics</h2>
+      <p className="muted">
+        Pier keeps the last 20 sessions on this PC, including the current one. Nothing is sent automatically.
+      </p>
+      {failed ? <p className="setup-warning">Local session history is unavailable.</p> :
+        !session ? <p className="muted">No previous sessions recorded.</p> : (
+          <>
+            <select aria-label="Previous session" value={selected} onChange={(event) => {
+              setSelected(Number(event.target.value));
+              setCopy("");
+            }}>
+              {history.map((s, i) => (
+                <option key={i} value={i}>
+                  {new Date(s.startedAt).toLocaleString()} · {s.version}{needsAttention(s) && " · Check exit"}
+                </option>
+              ))}
+            </select>
+            <p className={needsAttention(session) ? "note setup-warning" : "note"}>{exitSummary(session)}</p>
+            <p className="muted">
+              {session.outcome === "interrupted" ? "Last seen" : "Recorded"} {new Date(session.lastSeenAt).toLocaleString()}
+              {" · PID "}{session.pid} · {session.hidden ? "Started in tray" : "Started with window"}
+            </p>
+            <button className="btn" onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(JSON.stringify(session, null, 2));
+                setCopy("Copied");
+              } catch {
+                setCopy("Could not copy session");
+              }
+            }}>Copy session details</button>{" "}
+            <span className="muted" role="status">{copy}</span>
+          </>
+        )}
+    </section>
+  );
+}
 
 export function Settings(props: {
   status: Status | null;
@@ -302,6 +355,7 @@ export function Settings(props: {
         </section>
 
         {props.updates}
+        <Diagnostics />
       </div>
     </div>
   );

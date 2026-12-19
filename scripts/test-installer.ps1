@@ -11,6 +11,7 @@ $apps = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Pier'
 $startup = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $data = Join-Path $env:APPDATA 'dev.pier.app'
 $config = Join-Path $data 'config.json'
+$sessions = Join-Path $env:LOCALAPPDATA 'dev.pier.app/diagnostics/sessions.json'
 $note = Join-Path $data 'docker-context'
 foreach ($path in @($dir, $apps, $data, 'HKCU:\Software\Pier\Pier')) {
     if (Test-Path -LiteralPath $path) { throw "Expected a clean runner. Found $path" }
@@ -90,6 +91,20 @@ function Test-PierNetwork([string]$Scenario, [switch]$Control, [switch]$TrayOnly
     try {
         Start-Sleep -Seconds 20
         if ($app.HasExited) { throw "Pier exited during $Scenario" }
+        if (!$Control) {
+            $history = Get-Content -LiteralPath $sessions -Raw | ConvertFrom-Json
+            if ($history[0].pid -ne $app.Id -or $history[0].outcome -ne 'running' -or
+                $history[0].hidden -ne $TrayOnly.IsPresent) {
+                throw "Missing session for $Scenario"
+            }
+            # The preceding candidate was force-closed by the finally block.
+            if ($TrayOnly) {
+                if ($history[1].outcome -ne 'interrupted' -or $history[1].hidden -ne $false) {
+                    throw 'A killed desktop session was not identified on tray startup'
+                }
+                Write-Output 'Verified interrupted desktop session on tray startup'
+            }
+        }
         $tree = @{ [long]$app.Id = 'pier.exe' }
         # A short-lived WSL query can finish and its PID be reused during
         # the observation window. Keep startup evidence separate from the
@@ -205,20 +220,33 @@ if ($env:GITHUB_REF -eq 'refs/heads/test/1.0.0-rc.1') {
     if (!$setup.WaitForExit(90000) -or $setup.ExitCode -ne 0) { throw 'Update installer failed' }
     Assert-PierInstalled $version
     $deadline = (Get-Date).AddSeconds(30)
+    $reopened = $false
     do {
         $running = @(Get-Process -Name pier -ErrorAction SilentlyContinue | Where-Object Path -eq $exe)
-        if ($running.Count -eq 1 -and $running[0].MainWindowHandle) { break }
+        # The single-instance message window can appear before setup even
+        # starts. Wait for the application window and this launch's journal.
+        if ($running.Count -eq 1 -and $running[0].MainWindowHandle -and
+            (Test-Path -LiteralPath $sessions) -and
+            (Get-Content -LiteralPath $sessions -Raw | ConvertFrom-Json)[0].pid -eq $running[0].Id -and
+            (Get-CimInstance Win32_Process -Filter "ParentProcessId=$($running[0].Id) AND Name='msedgewebview2.exe'")) {
+            $reopened = $true
+            break
+        }
         Start-Sleep -Milliseconds 500
     } while ((Get-Date) -lt $deadline)
-    if ($running.Count -ne 1 -or !$running[0].MainWindowHandle) { throw 'Expected one reopened Pier window after update' }
+    if (!$reopened) { throw 'Expected one reopened Pier window after update' }
     $app = $running[0]
     try {
+        $sessionHash = (Get-FileHash -LiteralPath $sessions).Hash
         $second = Start-Process $exe -PassThru -WindowStyle Hidden
         if (!$second.WaitForExit(15000) -or $app.HasExited -or @(Get-Process -Name pier).Count -ne 1) {
             throw 'Reopening Pier did not return to the existing instance'
         }
         if (((Get-FileHash $config, $note).Hash -join ',') -ne $saved) {
             throw 'The restarted app changed settings or the previous Docker context'
+        }
+        if ((Get-FileHash -LiteralPath $sessions).Hash -ne $sessionHash) {
+            throw 'A second launch replaced the running session'
         }
         Write-Output 'Verified upgrade from 0.3.0, automatic restart, single instance and retained settings'
     } finally {
