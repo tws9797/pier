@@ -32,6 +32,7 @@ foreach ($second in $seconds) {
     if ($vm.Count) {
         $ws = [math]::Round($vm[0].WorkingSet64 / 1KB)
         if ($null -ne $vm[0].CPU) { $cpu = [math]::Round($vm[0].CPU * 1000) }
+        $vm[0].Dispose()
     }
     if ($Phase -ne 'released' -and (!$ws -or !$running.Count)) { throw 'No active WSL sample' }
     "PIER_BENCH phase=$Phase sec=$second running=$($running.Count) vm=$($vm.Count) ws_kib=$ws cpu_ms=$cpu"

@@ -24,12 +24,29 @@ function Assert-BenchmarkVM {
     if ($Stage -ne 'prepare' -and $entries.Count -ne 2) { throw 'Expected both benchmark disks' }
 }
 function Reset-BenchmarkVM {
-    Assert-BenchmarkVM
-    wsl.exe --shutdown
-    if ($LASTEXITCODE) { throw 'Cannot shut down the benchmark VM' }
-    for ($i = 0; $i -lt 60; $i++) {
-        Start-Sleep -Seconds 1
-        if (!(Get-Process -Name vmmemWSL,vmmem -ErrorAction SilentlyContinue)) { return }
+    # Shutdown is asynchronous on some runner images. Do not start the
+    # stopwatch until both the guest and its host process have gone away.
+    foreach ($wait in 10,30,90) {
+        Assert-BenchmarkVM
+        wsl.exe --shutdown
+        if ($LASTEXITCODE) { throw 'Cannot shut down the benchmark VM' }
+        for ($i = 0; $i -lt $wait; $i++) {
+            Start-Sleep -Seconds 1
+            $vm = @(Get-Process -Name vmmemWSL,vmmem -ErrorAction SilentlyContinue)
+            if (!$vm.Count) {
+                $table = @(wsl.exe --list --verbose)
+                if (!$LASTEXITCODE -and ($table -match '\sStopped\s+2\s*$') -and !($table -match '\sRunning\s+2\s*$')) {
+                    return
+                }
+            }
+            foreach ($process in $vm) {
+                if ($i -eq $wait-1) {
+                    "Waiting for $($process.ProcessName) pid=$($process.Id) workingSet=$($process.WorkingSet64)"
+                }
+                $process.Dispose()
+            }
+        }
+        wsl.exe --list --verbose
     }
     throw 'WSL did not fully exit'
 }
@@ -80,6 +97,8 @@ cat /etc/os-release
 echo "PIER_BENCH init=$(cat /proc/1/comm) engine=$(docker version --format "{{.Server.Version}}") compose=$(docker compose version --short)"
 test "$(docker version --format "{{.Server.Version}}")" = 29.10.2
 docker compose version --short | grep -xE 'v?5\.8\.1'
+docker buildx version
+if command -v apk >/dev/null; then apk info -v docker-cli-buildx | grep '0\.39\.1-'; fi
 docker import alpine.tar.gz pier-bench:local
 docker run --rm --network none pier-bench:local true
 sync

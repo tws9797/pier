@@ -11,7 +11,8 @@ chmod 0644 /etc/apt/keyrings/docker.asc
 echo 'deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian trixie stable' > /etc/apt/sources.list.d/docker.list
 apt update
 v='5:29.10.2-1~debian.13~trixie'
-apt install -y --no-install-recommends "docker-ce=$v" "docker-ce-cli=$v" containerd.io docker-compose-plugin=5.8.1-1~debian.13~trixie
+apt install -y --no-install-recommends "docker-ce=$v" "docker-ce-cli=$v" containerd.io \
+    docker-compose-plugin=5.8.1-1~debian.13~trixie docker-buildx-plugin=0.39.1-1~debian.13~trixie
 # This rootfs was made for an OCI container. Services run under systemd
 # after the first boot. Discard the build-time package cache and policy.
 rm -f /usr/sbin/policy-rc.d
