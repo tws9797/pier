@@ -7,8 +7,13 @@
 The rc.1 push workflow also runs the real first-run backend on a fresh
 GitHub-hosted Windows Server VM with virtualization enabled and no configured
 distros. The workflow removes the preinstalled WSL runtime on that VM only.
-It creates a dedicated engine, exercises reuse and collision protection,
-and runs the Windows Docker CLI suite against a local image. Do not run
+It creates a Debian 13 engine, checks systemd and on-demand activation,
+exercises reuse and collision protection, and runs the Windows Docker CLI
+suite against a local image. The guest and its VM must exit naturally,
+and the next Windows CLI command must wake the engine. The idle threshold
+is reduced to five seconds for this check. A commit with `[engine-bench]`
+also exercises the old Alpine upgrade path and the two-distro comparison.
+Do not run
 `scripts/test-first-run.ps1` on a workstation. A clean Windows install
 without WSL still needs a manual check for elevation and restart.
 

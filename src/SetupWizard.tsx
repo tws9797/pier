@@ -7,9 +7,10 @@ const steps = {
   "": ["", ""],
   wsl: ["Checking WSL 2…", "正在检查 WSL 2…"],
   installWsl: ["Installing WSL. Approve the Windows prompt if asked.", "正在安装 WSL。若 Windows 请求授权，请确认。"],
-  download: ["Downloading and verifying Alpine Linux…", "正在下载并校验 Alpine Linux…"],
+  download: ["Downloading and verifying Debian 13 slim…", "正在下载并校验精简版 Debian 13…"],
   import: ["Creating the pier-engine disk…", "正在创建 pier-engine 磁盘…"],
   packages: ["Installing Docker Engine and Compose…", "正在安装 Docker Engine 和 Compose…"],
+  systemd: ["Waiting for pier-engine to exit before starting systemd…", "正在等待 pier-engine 退出，以便启用 systemd…"],
   verify: ["Starting Docker and checking the connection…", "正在启动 Docker 并验证连接…"],
   restart: ["Reopen Pier after restarting Windows and continue setup.", "请在重启 Windows 后重新打开 Pier，继续配置。"],
   ready: ["Docker is ready.", "Docker 已就绪。"],
@@ -100,8 +101,10 @@ export function SetupWizard({ status, busy, failure, onRefresh, onSwitch, open }
         <div className="setup-option">
           <h2>{zh ? "配置独立环境" : "Set up a separate engine"} · <code>pier-engine</code></h2>
           <p id="setup-impact">{zh
-            ? "联网下载精简版 Alpine Linux，在独立的 WSL 2 磁盘中安装 Docker Engine、CLI 和 Compose。缺少 WSL 时会请求管理员授权，可能需要重启电脑。卸载 Pier 会保留磁盘和数据。"
-            : "Download Alpine Linux and install Docker Engine, CLI and Compose on a separate WSL 2 disk. Installing WSL requires administrator approval and may need a restart. Uninstalling Pier keeps this disk and its data."}</p>
+            ? "联网下载精简版 Debian 13，在独立的 WSL 2 磁盘中安装 systemd、Docker Engine、Linux CLI 和 Compose。缺少 WSL 时会请求管理员授权，可能需要重启电脑。卸载 Pier 会保留磁盘和数据。"
+            : "Download Debian 13 slim and install systemd, Docker Engine, the Linux CLI and Compose on a separate WSL 2 disk. Installing WSL requires administrator approval and may need a restart. Uninstalling Pier keeps this disk and its data."}</p>
+          <p>{zh ? "已有环境不会迁移。需要在 PowerShell 使用 docker 命令时，请查看设置中的 Windows CLI 说明。"
+            : "Existing engines stay in place. For docker commands in PowerShell, see the Windows CLI instructions in Settings."}</p>
           <button className={"btn" + (distros.length ? "" : " primary")} disabled={disabled}
             aria-describedby="setup-impact" onClick={create}>
             {progress.running ? (zh ? "正在配置…" : "Setting up…") :

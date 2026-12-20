@@ -255,6 +255,19 @@ mod tests {
         assert_eq!(state.engine.distro().unwrap(), name);
         let status = probe(&state, true, true).await.unwrap();
         assert!(status.engine_running && !status.start_on_login && !status.auto_check_updates);
+        assert!(!disk.join("pending").exists());
+        let base = wsl::run_root(name, r#"set -eu
+. /etc/os-release
+test "$ID:$VERSION_CODENAME" = debian:trixie
+test "$(cat /proc/1/comm)" = systemd
+systemctl is-active --quiet docker
+for unit in docker.service docker.socket containerd.service; do
+    test "$(systemctl is-enabled "$unit")" = disabled
+done
+test ! -e /usr/local/sbin/pier-docker
+docker buildx version
+df -k /"#).await.unwrap();
+        println!("Verified Debian 13, systemd PID 1 and on-demand Docker: {base}");
         let output = wsl::run_root(name, "docker version --format '{{.Server.Version}}' && docker compose version").await.unwrap();
         println!("Verified first run with real Docker and Compose: {output}");
         let before = wsl::run_root(name, "docker info --format '{{.ID}}'").await.unwrap();
@@ -275,16 +288,50 @@ mod tests {
         assert!(probe(&reuse, true, true).await.unwrap().engine_running);
         assert_eq!(wsl::run_root(name, "docker info --format '{{.ID}}'").await.unwrap(), before);
         println!("Verified collision refusal, reuse and unchanged engine identity");
-        // Small local fixture for the Windows pipe suite, no registry pull.
+        // Local fixture from this guest, including its ELF loader and
+        // libraries. No registry pull or host-side CLI configuration.
         wsl::run_root(name, r#"set -eu
 d=$(mktemp -d)
-mkdir "$d/bin" "$d/lib"
-cp -L /bin/busybox "$d/bin/"
-cp -L /lib/ld-musl-x86_64.so.1 "$d/lib/"
-for app in sh cat sleep; do ln -s busybox "$d/bin/$app"; done
-tar -C "$d" -cf - bin lib | docker import - pier-test:local
+mkdir "$d/bin"
+for app in sh cat sleep dd wc; do
+    cp -L "/bin/$app" "$d/bin/"
+    ldd "/bin/$app" | awk '{for(i=1;i<=NF;i++) if($i ~ /^\//) print $i}' |
+        while read -r lib; do cp -L --parents "$lib" "$d"; done
+done
+tar -C "$d" -cf - . | docker import - pier-test:local
+docker tag pier-test:local pier-bench:local
 docker run --rm --network none pier-test:local sh -c 'echo ready'"#).await.unwrap();
         println!("Verified a real Linux container on the managed engine");
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "only the comparison VM with an existing Alpine pier-engine"]
+    async fn real_alpine_upgrade() {
+        assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+        assert_eq!(std::env::var("PIER_RUNNER").as_deref(), Ok("github-hosted"));
+        let dir = tempfile::tempdir().unwrap();
+        let name = "pier-engine";
+        let state = first_launch(dir.path().join("config.json"));
+        // Simulate settings written by the Alpine wizard. Reconciliation
+        // must not rewrite the config or the original engine.
+        state.preferred.lock().unwrap().distro = Some(name.into());
+        let status = probe(&state, true, false).await.unwrap();
+        assert_eq!(status.distro.as_deref(), Some(name));
+        assert!(!state.config_path.exists());
+        assert!(provision::setup(&state, dir.path()).await.unwrap_err().contains("already selected"));
+        state.engine.start(name).await.unwrap();
+        let check = r#"set -e
+test -f /etc/alpine-release
+test -x /usr/local/sbin/pier-docker
+docker image inspect pier-bench:local --format '{{.Id}}'
+docker info --format '{{.ID}}'"#;
+        let before = wsl::run_root(name, check).await.unwrap();
+        let clean = first_launch(dir.path().join("reuse.json"));
+        assert!(provision::setup(&clean, dir.path()).await.unwrap_err().contains("already exists"));
+        select_distro(&clean, name.into()).await.unwrap();
+        assert_eq!(wsl::run_root(name, check).await.unwrap(), before);
+        println!("Verified Alpine upgrade and reuse preserved the engine and image");
     }
 
     /// A task like a pull that waits for the registry: it never finishes by
@@ -778,6 +825,7 @@ async fn select_distro(state: &AppState, name: String) -> Result<(), String> {
     // Keep the wizard available if the proposed first environment lacks Docker.
     let first = state.preferred.lock().unwrap().distro.is_none();
     if first && list.usable.contains(&name) {
+        provision::check_selection(&name)?;
         tokio::time::timeout(Duration::from_secs(40),
             wsl::run_root(&name, "command -v dockerd >/dev/null || { echo 'Docker Engine is not installed in this distro' >&2; exit 1; }"))
             .await.map_err(|_| "Checking Docker took too long.")??;

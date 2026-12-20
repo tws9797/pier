@@ -6,11 +6,14 @@ React UI   ── invoke ────────────► Rust core ─�
 docker.exe ── \\.\pipe\pier_docker ─────┘
 ```
 
-- `src-tauri/src/provision.rs` and `provision.sh` handle first-run setup. The
-  target, Alpine URL and SHA-256 are fixed in the app. Only WSL installation
+- `src-tauri/src/provision.rs` and `provision-debian.sh` handle new installs. The
+  target, Debian archive URL and SHA-256 are fixed in the app. Only WSL installation
   can request elevation. A pending installation can resume only when both
   the WSL registration ID and disk directory match. Setup never unregisters
-  a distribution. Alpine runs a small Docker start/stop script under WSL init.
+  a distribution. New markers include the base version. An old ID-only marker
+  resumes Alpine using `provision.sh`. Debian setup lets the guest stop
+  naturally, then checks that systemd runs as PID 1 before starting Docker.
+  No global WSL shutdown is needed. Older Alpine engines keep their service script.
 - `src-tauri/src/wsl.rs`: listing distros,
   starting/stopping dockerd, the socket relay, the keep-alive process.
 - `src-tauri/src/docker.rs`: HTTP/1.1 client for the Docker Engine API that
@@ -64,8 +67,8 @@ Things worth knowing:
     (services, dockerd included, do not hold a distro open), unless you
     have a shell or a task of your own in the distro.
   - Without systemd, dockerd is an ordinary process and does hold the
-    distro open. Nothing is given back until you press Stop, which frees
-    the engine's memory; the rest follows when WSL shuts the distro down.
+    distro open. WSL can reclaim some cache while Docker runs. Press Stop
+    to let the distro exit once any other sessions have ended.
 - Ending a `wsl.exe` also ends its `wslhost.exe` helper (`Session` in
   wsl.rs). WSL starts that helper to keep a console-less session open if
   wsl.exe goes away; left behind, it holds the distro up for ever. Pier's

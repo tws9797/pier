@@ -22,7 +22,7 @@
 
 Pier connects to Docker Engine in a WSL2 distribution you choose. Keep using
 your existing Docker volumes, Compose projects and CLI. Pier runs in the
-Windows tray and uses the WSL environment you already have.
+Windows tray. You can reuse your WSL environment or create a dedicated one.
 
 - **Find a container.** Filter by name or image, see CPU and memory use,
   and start or stop the matching services in a Compose project.
@@ -51,8 +51,9 @@ The tray menu follows the language you choose.
 
 1. Install the Windows x64 setup file. See the [signing policy](#code-signing-policy).
 2. Select an existing WSL 2 distro with Docker Engine, or choose **Set up
-   pier-engine** to download and verify Alpine Linux and install Docker Engine,
-   the Linux CLI and Compose. Windows may require administrator approval and a
+   pier-engine** to download and verify Debian 13 slim and install systemd,
+   Docker Engine, the Linux CLI, Buildx and Compose. Existing Alpine engines
+   keep their data and original startup method. Windows may require approval and a
    restart to install WSL. Reopen Pier after restarting to continue.
 3. Check the name in the sidebar. Choose **Start engine** if needed.
 4. Open **Containers** and select a row to see its logs. If the list is

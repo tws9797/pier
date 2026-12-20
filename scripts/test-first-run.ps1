@@ -34,6 +34,16 @@ try {
     $env:PIER_TEST_IMAGE = 'pier-test:local'
     cargo test --lib --locked bridge::real_docker_bridge -- --exact --ignored --nocapture
     if ($LASTEXITCODE) { throw 'Real Windows CLI bridge tests failed' }
+    # Let the real wizard-created guest stop naturally before measuring the
+    # first CLI call. The same test then runs and removes a container,
+    # observes the idle monitor and measures a second cold wake.
+    $env:PIER_TEST_MANAGED = '1'
+    $env:PIER_BENCH_DISTRO = $env:PIER_TEST_DISTRO
+    $env:PIER_BENCH_ROUND = '1'
+    ../scripts/sample-wsl.ps1 baseline
+    cargo test --lib --locked engine::benchmark::measure -- --exact --ignored --nocapture
+    if ($LASTEXITCODE) { throw 'Managed engine idle and cold wake failed' }
+    Write-Output 'Verified two cold starts through Pier and natural release of the entire WSL VM'
     if ((docker.exe context show) -ne $context -or
         (Get-ItemProperty -LiteralPath $startup -Name Pier -ErrorAction SilentlyContinue)) {
         throw 'Windows Docker context or sign-in preference changed'

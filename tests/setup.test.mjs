@@ -27,6 +27,10 @@ test("first launch offers an explicit choice without touching a Windows host", a
   for (const status of [null, first, { ...first, distros: ["Ubuntu"] }]) {
     assert.match(render(status), /Set up pier-engine/);
     assert.match(render(status, true), /一键配置 pier-engine/);
+    assert.match(render(status), /Debian 13 slim.*systemd/);
+    assert.match(render(status, true), /精简版 Debian 13.*systemd/);
+    assert.match(render(status, true), /已有环境不会迁移/);
+    assert.doesNotMatch(render(status), /Alpine Linux/);
     assert.match(render(status, true), /默认不随 Windows 启动/);
     assert.doesNotMatch(render(status), /type="checkbox"/);
   }
@@ -34,6 +38,7 @@ test("first launch offers an explicit choice without touching a Windows host", a
   assert.match(single, /Use this engine/);
   assert.match(single, /Ubuntu/);
   assert.doesNotMatch(render({ ...first, distro: "Ubuntu" }), /Set up pier-engine/);
+  assert.doesNotMatch(render({ ...first, distro: "pier-engine" }), /Debian 13 slim/);
   assert.doesNotMatch(render({ ...first, missingDistro: "Debian" }), /Set up pier-engine/);
   assert.equal((await api.getStatus()).distro, null);
   assert.equal((await api.setupProgress()).running, false);

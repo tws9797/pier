@@ -39,6 +39,7 @@ const errors = new Map([
   ["Container is running", "容器正在运行。"],
   ["conflict: image is being used by a container", "仍有容器使用此镜像，无法删除。"],
   ["conflict: volume is being used by a container", "仍有容器使用此数据卷，无法删除。"],
+  ["Finish setting up pier-engine with Retry setup before selecting it.", "请先在独立环境中重试配置，完成后再选择 pier-engine。"],
   ["Type an image name, for example nginx:alpine", "请输入镜像名称，例如 nginx:alpine。"],
   ["The pull was interrupted", "镜像拉取已中断。"],
   ["Could not reach the update service.", "无法连接更新服务。"],

@@ -1,4 +1,4 @@
-# Runs only in a newly imported or verified, pending pier-engine.
+# Only for pending Alpine imports from older versions and the legacy fixture.
 set -eu
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 test -f /etc/alpine-release

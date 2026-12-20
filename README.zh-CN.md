@@ -23,7 +23,7 @@ Pier 默认跟随 Windows 显示语言。中文系统使用简体中文，其他
 ## 第一次使用
 
 1. 在 Windows 11 x64 上安装 `Pier_<版本号>_x64-setup.exe`。目前安装包没有 Windows 发布者签名，系统可能显示「未知发布者」。应用内更新会另外验证下载文件的签名。
-2. rc.1 首次启动时选择一种方式。**复用现有环境** 会检查你选定的 WSL 2 发行版中是否已安装 Docker Engine。**一键配置 pier-engine** 会联网下载并校验 Alpine Linux，在新的 WSL 2 发行版中安装 Docker Engine、Linux CLI 和 Compose。两种方式都不会开启登录启动或切换 Windows Docker 上下文。
+2. rc.1 首次启动时选择一种方式。**复用现有环境** 会检查你选定的 WSL 2 发行版中是否已安装 Docker Engine。**一键配置 pier-engine** 会联网下载并校验精简版 Debian 13，在独立的 WSL 2 磁盘中安装 systemd、Docker Engine、Linux CLI、Buildx 和 Compose。两种方式都不会开启登录启动或切换 Windows Docker 上下文。
 3. 缺少 WSL 时，请批准 Windows 的管理员提示。若提示重启，请保存工作，重启电脑后重新打开 Pier 继续配置。已有 Docker 环境的用户升级时保留原选择。检查左下角名称，需要时点 **启动引擎**。看到 **运行中** 和 Docker 版本号就连上了。
 
    刚装好发行版时，点 **刷新发行版** 重新检测，无需重开 Pier。WSL 1 和 Docker Desktop 的内部发行版不能用作目标。若之前选中的发行版消失，Pier 会暂停接受新的 Docker 连接。即便同名发行版重新出现，也需要你再次选择。日常切换可用 **设置 → WSL 发行版**，切换会影响通过 Pier 连接的 Windows 工具。
@@ -59,7 +59,9 @@ docker run --rm alpine:3.21 sh -c 'echo "Hello from Pier" && sleep 120'
 
 独立环境的磁盘保存在 `%LOCALAPPDATA%\dev.pier.engine\wsl`，卸载 Pier 后保留。重装时选 **复用现有环境**，不要注销有数据的发行版。安装软件包时网络中断，可以重试。遇到同名发行版或遗留磁盘，Pier 不会覆盖。不同 WSL 发行版可能共享网络，请避免端口冲突。
 
-使用独立引擎时，可以在 PowerShell 运行 `wsl -d pier-engine -- docker ps` 或 `wsl -d pier-engine -- docker compose version`。需要原生 Windows 命令时，请在设置里查看单独安装 Windows CLI 的说明。
+已有 Alpine 环境保留原有引擎和数据，升级时不会迁移。新建的 Debian 环境按需启动 Docker，关闭窗口且没有运行中的容器和连接后，Pier 默认等待 5 分钟再释放连接。没有其他会话时，WSL 可以关闭发行版。其他发行版仍在使用 WSL 时，共享虚拟机可能继续运行。旧版 Alpine 环境可能需要手动停止 Docker 才能退出。
+
+引擎运行时，可以在 PowerShell 运行 `wsl -d pier-engine -- docker ps` 或 `wsl -d pier-engine -- docker compose version`。需要原生 Windows 命令时，请在设置里查看单独安装 Windows CLI 的说明。Linux 软件包需单独维护，参见[升级说明](docs/guide.md#choose-an-engine)。
 
 **默认不随 Windows 登录启动。** 选择 Pier 作为 Docker 上下文也不会开启自启动。只有你主动勾选 **设置 → 登录 Windows 时启动 Pier**，Pier 才会在登录时进入托盘。取消勾选即可关闭。
 

@@ -68,7 +68,7 @@ export const ok = () => wait(undefined);
 let progress: SetupProgress = { phase: "", running: false, error: null };
 export const setupProgress = () => Promise.resolve(progress);
 export async function createEngine() {
-  for (const phase of ["wsl", "download", "import", "packages", "verify"] as const) {
+  for (const phase of ["wsl", "download", "import", "packages", "systemd", "verify"] as const) {
     progress = { phase, running: true, error: null };
     await new Promise(resolve => setTimeout(resolve, 700));
   }

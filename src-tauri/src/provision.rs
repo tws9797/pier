@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use tokio::process::Command;
 
 const NAME: &str = "pier-engine";
-const ROOTFS: &str = "https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/x86_64/alpine-minirootfs-3.25.1-x86_64.tar.gz";
-const SHA256: &str = "b1382140c8e6c1b83d2aa7a1e2f1ea96d049110e9e75f79ea64af63ec0fa5a53";
+const ROOTFS: &str = "https://raw.githubusercontent.com/debuerreotype/docker-debian-artifacts/487d9833dca11a746bb161bf9c7d7277a17c41b3/trixie/slim/oci/blobs/rootfs.tar.gz";
+const SHA256: &str = "95e67d9a68c49a4851abf3fb57c4ce47e2062edebb16dd0a4bd711b40f37a13b";
 const CONFLICT: &str =
     "A different pier-engine or data directory already exists. No files were replaced.";
 const BUSY: &str = "Engine setup or selection is already in progress.";
@@ -182,30 +182,59 @@ fn registration() -> Result<Option<Registration>, String> {
     Err("Managed engines require Windows x64.".into())
 }
 
-fn owns(root: &Path, entry: &Registration) -> bool {
-    let Ok(expected) = std::fs::canonicalize(root.join("wsl")) else {
-        return false;
-    };
-    std::fs::canonicalize(&entry.path).is_ok_and(|path| path == expected)
-        && std::fs::read_to_string(root.join("pending")).is_ok_and(|id| id == entry.id)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Base {
+    Debian,
+    Alpine,
 }
 
-fn verify_archive(bytes: &[u8]) -> Result<(), String> {
-    if format!("{:x}", Sha256::digest(bytes)) != SHA256 {
-        return Err("The Alpine download did not match its expected SHA-256.".into());
+fn pending(root: &Path, entry: &Registration) -> Option<Base> {
+    let expected = std::fs::canonicalize(root.join("wsl")).ok()?;
+    if std::fs::canonicalize(&entry.path).ok()? != expected {
+        return None;
+    }
+    let marker = std::fs::read_to_string(root.join("pending")).ok()?;
+    // Previous builds wrote only the registration ID. Resume those imports
+    // with their original package manager, even across an app upgrade.
+    if marker == entry.id {
+        Some(Base::Alpine)
+    } else if marker.strip_prefix("debian-13:") == Some(entry.id.as_str()) {
+        Some(Base::Debian)
+    } else {
+        None
+    }
+}
+
+pub(super) fn check_selection(name: &str) -> Result<(), String> {
+    if !name.eq_ignore_ascii_case(NAME) {
+        return Ok(());
+    }
+    let Some(local) = std::env::var_os("LOCALAPPDATA") else {
+        return Ok(());
+    };
+    let root = PathBuf::from(local).join("dev.pier.engine");
+    if root.join("pending").exists()
+        && registration()?.is_some_and(|entry| pending(&root, &entry).is_some())
+    {
+        return Err("Finish setting up pier-engine with Retry setup before selecting it.".into());
     }
     Ok(())
 }
 
-async fn import(wizard: &Wizard, root: &Path) -> Result<(), String> {
+fn verify_archive(mut input: impl std::io::Read) -> Result<(), String> {
+    let mut digest = Sha256::new();
+    std::io::copy(&mut input, &mut digest).map_err(|e| e.to_string())?;
+    if format!("{:x}", digest.finalize()) != SHA256 {
+        return Err("The Debian download did not match its expected SHA-256.".into());
+    }
+    Ok(())
+}
+
+async fn import(wizard: &Wizard, root: &Path) -> Result<Base, String> {
     let disk = root.join("wsl");
     let marker = root.join("pending");
     if let Some(entry) = registration()? {
-        return if owns(root, &entry) {
-            Ok(())
-        } else {
-            Err(CONFLICT.into())
-        };
+        return pending(root, &entry).ok_or_else(|| CONFLICT.to_owned());
     }
     if marker.try_exists().map_err(|e| e.to_string())?
         || disk.try_exists().map_err(|e| e.to_string())?
@@ -215,7 +244,7 @@ async fn import(wizard: &Wizard, root: &Path) -> Result<(), String> {
 
     wizard.step("download");
     let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let archive = temp.path().join("alpine.tar.gz");
+    let archive = temp.path().join("debian.tar.gz");
     run(
         system("curl.exe")?
             .args([
@@ -230,17 +259,17 @@ async fn import(wizard: &Wizard, root: &Path) -> Result<(), String> {
                 "--connect-timeout",
                 "20",
                 "--max-time",
-                "120",
+                "240",
                 "--max-filesize",
-                "5000000",
+                "40000000",
                 ROOTFS,
                 "--output",
             ])
             .arg(&archive),
-        380,
+        760,
     )
     .await?;
-    verify_archive(&std::fs::read(&archive).map_err(|e| e.to_string())?)?;
+    verify_archive(std::fs::File::open(&archive).map_err(|e| e.to_string())?)?;
 
     wizard.step("import");
     std::fs::create_dir_all(root).map_err(|e| e.to_string())?;
@@ -264,8 +293,8 @@ async fn import(wizard: &Wizard, root: &Path) -> Result<(), String> {
     {
         return Err(CONFLICT.into());
     }
-    std::fs::write(marker, entry.id).map_err(|e| e.to_string())?;
-    Ok(())
+    std::fs::write(marker, format!("debian-13:{}", entry.id)).map_err(|e| e.to_string())?;
+    Ok(Base::Debian)
 }
 
 async fn prepare(state: &AppState, root: &Path) -> Result<(), String> {
@@ -274,22 +303,47 @@ async fn prepare(state: &AppState, root: &Path) -> Result<(), String> {
         wizard.step("restart");
         return Ok(());
     }
-    import(wizard, root).await?;
+    let base = import(wizard, root).await?;
     let verify_owner = || match registration()? {
-        Some(entry) if owns(root, &entry) => Ok(()),
+        Some(entry) if pending(root, &entry) == Some(base) => Ok(()),
         _ => Err(CONFLICT.to_owned()),
     };
     verify_owner()?;
     wizard.step("packages");
-    let script = include_str!("provision.sh").replace("\r\n", "\n");
-    tokio::time::timeout(Duration::from_secs(900), wsl::run_root(NAME, &script))
+    let script = match base {
+        Base::Debian => include_str!("provision-debian.sh"),
+        Base::Alpine => include_str!("provision.sh"),
+    }
+    .replace("\r\n", "\n");
+    let result = tokio::time::timeout(Duration::from_secs(900), wsl::run_root(NAME, &script))
         .await
         .map_err(|_| "Package installation timed out.")?
-        .map_err(|e| e.chars().take(600).collect::<String>())?;
+        .map_err(|e| {
+            let start = e.char_indices().nth_back(1200).map_or(0, |(i, _)| i);
+            e[start..].to_owned()
+        })?;
+    if base == Base::Debian && result.lines().last() != Some("systemd") {
+        // WSL reads wsl.conf at the next distro boot. Let the installation
+        // shell drain naturally. Never shut down WSL or kill a user's shell.
+        wizard.step("systemd");
+        tokio::time::timeout(Duration::from_secs(60), async {
+            while wsl::running().await?.iter().any(|d| d == NAME) {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+            Ok::<_, String>(())
+        })
+        .await
+        .map_err(|_| "Close any terminals in pier-engine and retry to start systemd.")??;
+    }
     verify_owner()?;
     wizard.step("verify");
-    let _hold = wsl::keepalive(NAME).ok_or("Could not keep pier-engine running.")?;
-    tokio::time::timeout(Duration::from_secs(60), async {
+    tokio::time::timeout(Duration::from_secs(90), async {
+        if base == Base::Debian {
+            wsl::run_root(NAME, r#"test "$(cat /proc/1/comm)" = systemd || {
+                echo "systemd did not start in pier-engine. Check your WSL version and try again." >&2
+                exit 1
+            }"#).await?;
+        }
         wsl::start_engine(NAME).await?;
         if !docker::ping(NAME).await {
             return Err("Docker did not respond inside pier-engine.".to_string());
@@ -299,6 +353,7 @@ async fn prepare(state: &AppState, root: &Path) -> Result<(), String> {
     .await
     .map_err(|_| "Docker startup timed out.")??;
 
+    let _hold = wsl::keepalive(NAME).ok_or("Could not keep pier-engine running.")?;
     let mut cache = state.distros.lock().await;
     let list = wsl::distros().await?;
     verify_owner()?;
@@ -326,20 +381,24 @@ mod tests {
             id: "original".into(),
             path: disk.clone(),
         };
-        assert!(!owns(root, &entry));
+        assert_eq!(pending(root, &entry), None);
         std::fs::write(root.join("pending"), "original").unwrap();
-        assert!(owns(root, &entry));
+        assert_eq!(pending(root, &entry), Some(Base::Alpine));
+        std::fs::write(root.join("pending"), "unknown:original").unwrap();
+        assert_eq!(pending(root, &entry), None);
+        std::fs::write(root.join("pending"), "debian-13:original").unwrap();
+        assert_eq!(pending(root, &entry), Some(Base::Debian));
         entry.path = root.into();
-        assert!(!owns(root, &entry));
+        assert_eq!(pending(root, &entry), None);
         entry.path = disk;
         entry.id = "replacement".into();
-        assert!(!owns(root, &entry));
+        assert_eq!(pending(root, &entry), None);
     }
 
     #[test]
     fn an_unexpected_rootfs_is_rejected_before_import() {
-        assert!(verify_archive(b"not an Alpine release").is_err());
-        assert!(verify_archive(&[]).is_err());
+        assert!(verify_archive(&b"not a Debian release"[..]).is_err());
+        assert!(verify_archive(&[][..]).is_err());
     }
 
     #[test]

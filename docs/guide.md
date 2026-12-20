@@ -24,13 +24,15 @@ Install Pier on Windows 11 x64. On first launch in rc.1, choose one of the follo
   is missing, follow the [Engine guide](https://docs.docker.com/engine/install/)
   or choose the separate environment. WSL 1 and Docker Desktop's internal
   distributions are excluded.
-- **Set up pier-engine** downloads a verified Alpine root filesystem and
-  installs the Alpine packages for Docker Engine, CLI and Compose in a new
-  WSL 2 distro. Allow network access to Microsoft's WSL installer and Alpine's
-  mirrors. If [WSL](https://learn.microsoft.com/windows/wsl/install) is missing,
+- **Set up pier-engine** downloads and verifies Debian 13 slim from the
+  [Debian image builds](https://github.com/debuerreotype/docker-debian-artifacts).
+  It installs systemd, Docker Engine, the Linux CLI, Buildx and Compose in a
+  new WSL 2 distro. Allow access to GitHub, Debian mirrors and Docker's
+  Debian repository. If [WSL](https://learn.microsoft.com/windows/wsl/install) is missing,
   approve the Windows administrator prompt. You may need to enable hardware
   virtualization and restart Windows. Reopen Pier and continue setup.
-  Pier does not reboot your computer or register a login task.
+  Pier does not reboot your computer or register a login task. Close shells
+  inside the new distro if setup is waiting for it to exit and enable systemd.
 
 Once the sidebar shows **Running**, try `wsl -d pier-engine -- docker ps` for
 the dedicated engine. Windows CLI installation and context selection remain
@@ -40,10 +42,20 @@ If a package download fails, retry setup. Pier checks the WSL registration
 and disk path before resuming. It leaves existing installations and data
 alone on a name conflict. Reuse a working `pier-engine` after reinstalling
 Pier. The disk under `%LOCALAPPDATA%\dev.pier.engine\wsl` survives uninstall.
-Back up your data before any manual removal. Linux package maintenance
-is manual. For upgrades, stop workloads first and run
-`wsl -d pier-engine -u root -- apk upgrade --update-cache` and restart that
-engine. Distros may share network ports.
+Back up your data before any manual removal. Distros may share network ports.
+
+Existing Alpine installations keep their engine, images and volumes. Pier
+does not convert an existing disk. New Debian engines run Docker on demand.
+When Pier releases its connections, WSL can stop the distro once its other
+sessions end. Other distros can still keep the shared VM running. On older
+Alpine installations, use **Stop engine** to let the distro exit.
+
+Linux package updates are separate from Pier updates. Save work and stop
+workloads first. Check `wsl -d pier-engine -- cat /etc/os-release` and use
+the matching command, then restart the engine.
+
+- Debian 13 uses `wsl -d pier-engine -u root -- sh -c "apt-get update && apt-get upgrade"`.
+- Older Alpine installations use `wsl -d pier-engine -u root -- apk upgrade --update-cache`.
 
 Each distribution has its own containers, images and volumes. Switching
 distributions changes where Pier and clients connected to its pipe send

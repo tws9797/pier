@@ -192,7 +192,7 @@ async fn stdin_eof_keeps_output_open_until_the_client_disconnects() {
 /// Run the Windows CLI against this checkout, even if Pier is already running.
 #[cfg(all(test, windows))]
 #[tokio::test]
-#[ignore = "needs PIER_TEST_DISTRO and a local Alpine image in PIER_TEST_IMAGE"]
+#[ignore = "needs PIER_TEST_DISTRO and a local image with sh, sleep and cat in PIER_TEST_IMAGE"]
 async fn real_docker_bridge() {
     let distro = std::env::var("PIER_TEST_DISTRO").expect("set PIER_TEST_DISTRO");
     let image = std::env::var("PIER_TEST_IMAGE").expect("set PIER_TEST_IMAGE");

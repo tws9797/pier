@@ -70,10 +70,8 @@ if ($Stage -eq 'prepare') {
     if ($LASTEXITCODE) { throw 'Missing WSL' }
     docker.exe --version
     if ($LASTEXITCODE) { throw 'Missing Windows Docker CLI' }
-    $source = Get-Content -Raw src-tauri/src/provision.rs
-    $url = [regex]::Match($source,'const ROOTFS: &str = "([^"]+)"').Groups[1].Value
-    $digest = [regex]::Match($source,'const SHA256: &str = "([a-f0-9]{64})"').Groups[1].Value
-    Get-VerifiedFile $url $digest 'alpine.tar.gz'
+    # Pin both benchmark roots independently of the current wizard default.
+    Get-VerifiedFile 'https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/x86_64/alpine-minirootfs-3.25.1-x86_64.tar.gz' 'b1382140c8e6c1b83d2aa7a1e2f1ea96d049110e9e75f79ea64af63ec0fa5a53' 'alpine.tar.gz'
     Get-VerifiedFile 'https://raw.githubusercontent.com/debuerreotype/docker-debian-artifacts/487d9833dca11a746bb161bf9c7d7277a17c41b3/trixie/slim/oci/blobs/rootfs.tar.gz' '95e67d9a68c49a4851abf3fb57c4ce47e2062edebb16dd0a4bd711b40f37a13b' 'debian.tar.gz'
     Get-VerifiedFile 'https://download.docker.com/linux/debian/gpg' '1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570' 'docker.asc'
     foreach ($name in $names) {
@@ -112,6 +110,10 @@ echo "PIER_BENCH root_used_kib=$(df -k / | awk 'END {print $3}')"
 
 Push-Location src-tauri
 try {
+    if ($Stage -eq 'first') {
+        cargo test --lib --locked tests::real_alpine_upgrade -- --exact --ignored --nocapture
+        if ($LASTEXITCODE) { throw 'Legacy Alpine compatibility check failed' }
+    }
     # Alternate the order. Two full lifecycle trials, three extra cold boots.
     $rounds = switch ($Stage) { first { 1 } second { 2 } cold { 3..5 } }
     foreach ($round in $rounds) {

@@ -1,7 +1,10 @@
 # Pier
 
 Lightweight Docker manager for Windows (OrbStack-like). Tauri 2 + React/TS.
-It manages the Docker Engine inside an existing WSL2 distro; it ships no VM.
+Pier manages a user-selected WSL2 distro or sets up a dedicated pier-engine
+on request. New engines use Debian 13 slim and systemd. Existing Alpine
+engines and pending Alpine installations retain their original startup path.
+The installer ships no guest image. Pier starts at Windows sign-in only by opt-in.
 Read README.md for the architecture and the "Not done yet" list.
 
 ## Status
@@ -27,9 +30,9 @@ window in which a `docker build` or `docker pull` run inside the distro was
 cut off; do not bring it back. Run for real on Ubuntu (systemd): a native
 `docker pull` and a native `docker events` each ran across the moment Pier
 went to sleep, untouched, and the distro shut down by itself afterwards.
-On a distro without systemd dockerd keeps the distro up, so sleep gives no
-memory back there until Stop is pressed; that case has not been run since
-the change.
+Without systemd, dockerd can keep the distro up even when WSL reclaims
+some cached memory. The isolated comparison verified that Alpine stayed
+up for the full 120 seconds while Debian and its idle VM exited.
 
 When testing sleep with a hidden Pier, make sure the distro is up before
 Pier starts: started against a stopped distro it attaches to nothing and
