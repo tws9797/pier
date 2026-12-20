@@ -131,6 +131,8 @@ export function useSelection(ids: string[]) {
 
 export function Check(props: {
   checked: boolean;
+  tabIndex?: number;
+  onKeyDown?: React.KeyboardEventHandler<HTMLInputElement>;
   /** Some but not all: shown as a dash. */
   partial?: boolean;
   disabled?: boolean;
@@ -146,6 +148,8 @@ export function Check(props: {
       ref={box}
       type="checkbox"
       className="check"
+      tabIndex={props.tabIndex}
+      onKeyDown={props.onKeyDown}
       aria-label={props.label}
       checked={props.checked}
       disabled={props.disabled}
@@ -251,7 +255,10 @@ export function ConfirmTextButton(props: {
       className={"btn" + (armed ? " danger" : "")}
       disabled={props.disabled}
       onBlur={() => setArmedFor(null)}
-      onKeyDown={(e) => e.key === "Escape" && setArmedFor(null)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" && e.repeat) e.preventDefault();
+        if (e.key === "Escape") setArmedFor(null);
+      }}
       onClick={() => {
         if (!armed) {
           setArmedFor(scope);
@@ -295,6 +302,7 @@ export function ConfirmButton({ label, onConfirm, disabled, confirm: confirmLabe
       disabled={disabled || busy}
       onBlur={() => setArmed(false)}
       onKeyDown={(e) => {
+        if (e.key === "Enter" && e.repeat) e.preventDefault();
         if (e.key === "Escape" && armed) {
           e.stopPropagation();
           setArmed(false);

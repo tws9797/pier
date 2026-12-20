@@ -1,6 +1,7 @@
 mod bridge;
 mod context;
 mod diagnostics;
+mod display;
 mod docker;
 mod engine;
 mod language;
@@ -1474,12 +1475,14 @@ fn show_main(app: &AppHandle) {
     let language = app.state::<AppState>().preferred.lock().unwrap().language;
     let locale = json!({ "preference": language, "resolved": language.resolved() });
     let built = tauri::WebviewWindowBuilder::from_config(app, config)
-        .map(|b| b.initialization_script(format!("window.__PIER_WINDOW__ = {number}; window.__PIER_LANGUAGE__ = {locale};")))
+        .map(|b| b.visible(false).initialization_script(format!("window.__PIER_WINDOW__ = {number}; window.__PIER_LANGUAGE__ = {locale};")))
         .and_then(|b| b.build());
     match built {
         Ok(window) => {
+            display::prepare(app, &window, (config.width, config.height));
             #[cfg(windows)]
             track_window_memory(&window);
+            let _ = window.show();
             let _ = window.set_focus();
         }
         Err(e) => eprintln!("could not open the main window: {e}"),

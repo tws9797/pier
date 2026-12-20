@@ -33,18 +33,19 @@ function useFilteredList(ids: string[], query: string, change: (value: string) =
   }, []);
   const reset = () => { change(""); input.current?.focus(); };
   const row = (id: string) => ({
-    tabIndex: tabStop === id ? 0 : -1,
     onFocus: () => setCursor(id),
     onClick: (e: MouseEvent<HTMLDivElement>) => {
-      e.currentTarget.focus();
+      e.currentTarget.querySelector<HTMLInputElement>(".check")?.focus();
       selection.toggle(id, e.shiftKey);
     },
-    onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => {
-      if (e.target !== e.currentTarget) return;
+  });
+  const checkbox = (id: string) => ({
+    tabIndex: tabStop === id ? 0 : -1,
+    onKeyDown: (e: KeyboardEvent<HTMLInputElement>) => {
       const to = moveRow(e.key, ids.indexOf(id), ids.length);
       if (to !== null) {
         e.preventDefault();
-        list.current?.querySelectorAll<HTMLElement>(".row")[to]?.focus();
+        list.current?.querySelectorAll<HTMLElement>(".row .check")[to]?.focus();
       } else if (e.key === " " || e.key === "Enter") {
         e.preventDefault();
         if (!e.repeat) selection.toggle(id, e.shiftKey);
@@ -57,19 +58,20 @@ function useFilteredList(ids: string[], query: string, change: (value: string) =
   const placeholder = t(noun === "images" ? "Filter images" : "Filter volumes");
   const filter = (
     <input type="search" className="search" ref={input} value={query} spellCheck={false}
-      aria-label={placeholder} placeholder={placeholder} title={t("Ctrl+F to filter. Down arrow for the list.")}
+      aria-label={placeholder} aria-keyshortcuts="Control+F" placeholder={placeholder} title={t("Ctrl+F to filter. Down arrow for the list.")}
       onChange={(e) => change(e.target.value)}
       onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing) return;
         if (e.key === "ArrowDown" || (e.key === "Escape" && !query)) {
           e.preventDefault();
-          list.current?.querySelector<HTMLElement>(".row[tabindex='0']")?.focus();
+          list.current?.querySelector<HTMLElement>(".row .check[tabindex='0']")?.focus();
         } else if (e.key === "Escape") reset();
       }} />
   );
   const empty = query.trim() && !ids.length && (
     <Empty title={t(noun === "images" ? "No matching images" : "No matching volumes")}><button className="btn" onClick={reset}>{t("Clear filter")}</button></Empty>
   );
-  return { selection, row, list, filter, empty };
+  return { selection, row, checkbox, list, filter, empty };
 }
 
 /**
@@ -120,7 +122,7 @@ export function Images({ distro, images, run, form, removing, remove }: {
   const disk = useDiskUsage(distro);
   if (disk.largest) sorted.sort((a, b) => b.image.Size - a.image.Size);
   const unused = images.filter((i) => i.Containers === 0).map((i) => i.Id);
-  const { selection, row, list, filter, empty } = useFilteredList(sorted.map(({ image }) => image.Id), query, setQuery, "images");
+  const { selection, row, checkbox, list, filter, empty } = useFilteredList(sorted.map(({ image }) => image.Id), query, setQuery, "images");
   // The strip is open while the user is typing a name, and for as long as a
   // pull runs, whichever page it was started from.
   const pulling = usePulling();
@@ -143,28 +145,30 @@ export function Images({ distro, images, run, form, removing, remove }: {
             : zh ? `${images.length} 个镜像` : plural(images.length, "image")}
         </span>
         {filter}
-        {!removing && !pulling && (!form.draft || form.draft.result) && (
-          <button className="btn" onClick={() => form.update({ image: "" })}>
-            {t("Pull image")}
-          </button>
-        )}
-        <BulkActions
-          removing={removing}
-          selection={selection}
-          noun="image"
-          remove={(id) => api.removeImage(distro, id)}
-          run={remove}
-          prune={
-            !query.trim() && <ConfirmTextButton
-              key="prune"
-              targets={unused}
-              text={`${t("Remove unused")}${unused.length ? ` (${unused.length})` : ""}`}
-              confirmText={t("Delete all unused images")}
-              disabled={pulling || !unused.length}
-              onConfirm={() => remove(() => api.pruneImages(distro))}
-            />
-          }
-        />
+        <div className="resource-actions">
+          {!removing && !pulling && (!form.draft || form.draft.result) && (
+            <button className="btn" onClick={() => form.update({ image: "" })}>
+              {t("Pull image")}
+            </button>
+          )}
+          <BulkActions
+            removing={removing}
+            selection={selection}
+            noun="image"
+            remove={(id) => api.removeImage(distro, id)}
+            run={remove}
+            prune={
+              !query.trim() && <ConfirmTextButton
+                key="prune"
+                targets={unused}
+                text={`${t("Remove unused")}${unused.length ? ` (${unused.length})` : ""}`}
+                confirmText={t("Delete all unused images")}
+                disabled={pulling || !unused.length}
+                onConfirm={() => remove(() => api.pruneImages(distro))}
+              />
+            }
+          />
+        </div>
       </header>
       {(pulling || (!removing && form.draft)) && <PullBar distro={distro} run={run} form={form} />}
       {disk.panel}
@@ -179,7 +183,7 @@ export function Images({ distro, images, run, form, removing, remove }: {
               className={"row pick" + (ticked ? " selected" : "")}
               {...row(img.Id)}
             >
-              <Check label={`${zh ? "选择" : "Select"} ${tag}`} checked={ticked} onChange={(shift) => selection.toggle(img.Id, shift)} />
+              <Check {...checkbox(img.Id)} label={`${zh ? "选择" : "Select"} ${tag}`} checked={ticked} onChange={(shift) => selection.toggle(img.Id, shift)} />
               <div className="row-main">
                 <div className="row-title">{tag}</div>
                 <div className="row-sub mono">{img.Id.replace("sha256:", "").slice(0, 12)}</div>
@@ -188,7 +192,7 @@ export function Images({ distro, images, run, form, removing, remove }: {
               <div className="cell muted">{timeAgo(new Date(img.Created * 1000), zh)}</div>
               <div className="cell num">{formatBytes(img.Size)}</div>
               <div className="row-actions">
-                <ConfirmButton label={t("Delete image")} onConfirm={() => remove(() => api.removeImage(distro, img.Id))} />
+                <ConfirmButton label={`${t("Delete image")} · ${tag}`} onConfirm={() => remove(() => api.removeImage(distro, img.Id))} />
               </div>
             </div>
           );
@@ -206,7 +210,7 @@ export function Volumes(props: { distro: string; volumes: Volume[]; containers: 
   const disk = useDiskUsage(distro);
   const size = (v: Volume) => disk.sizes?.get(v.Name);
   if (disk.largest) sorted.sort((a, b) => (size(b.volume) ?? -1) - (size(a.volume) ?? -1));
-  const { selection, row, list, filter, empty } = useFilteredList(sorted.map(({ volume }) => volume.Name), query, setQuery, "volumes");
+  const { selection, row, checkbox, list, filter, empty } = useFilteredList(sorted.map(({ volume }) => volume.Name), query, setQuery, "volumes");
 
   return (
     <div className="pane">
@@ -226,23 +230,25 @@ export function Volumes(props: { distro: string; volumes: Volume[]; containers: 
             : zh ? `${volumes.length} 个数据卷` : plural(volumes.length, "volume")}
         </span>
         {filter}
-        <BulkActions
-          removing={removing}
-          selection={selection}
-          noun="volume"
-          remove={(name) => api.removeVolume(distro, name)}
-          run={run}
-          prune={
-            !query.trim() && <ConfirmTextButton
-              key="prune"
-              targets={sorted.map(({ volume }) => volume.Name)}
-              text={t("Remove unused")}
-              confirmText={t("Delete all unused volumes and data")}
-              disabled={volumes.length === 0}
-              onConfirm={() => run(() => api.pruneVolumes(distro))}
-            />
-          }
-        />
+        <div className="resource-actions">
+          <BulkActions
+            removing={removing}
+            selection={selection}
+            noun="volume"
+            remove={(name) => api.removeVolume(distro, name)}
+            run={run}
+            prune={
+              !query.trim() && <ConfirmTextButton
+                key="prune"
+                targets={sorted.map(({ volume }) => volume.Name)}
+                text={t("Remove unused")}
+                confirmText={t("Delete all unused volumes and data")}
+                disabled={volumes.length === 0}
+                onConfirm={() => run(() => api.pruneVolumes(distro))}
+              />
+            }
+          />
+        </div>
       </header>
       {disk.panel}
       <div className="scroll" ref={list} inert={removing}>
@@ -256,7 +262,7 @@ export function Volumes(props: { distro: string; volumes: Volume[]; containers: 
               className={"row pick" + (ticked ? " selected" : "")}
               {...row(v.Name)}
             >
-              <Check label={`${zh ? "选择" : "Select"} ${v.Name}`} checked={ticked} onChange={(shift) => selection.toggle(v.Name, shift)} />
+              <Check {...checkbox(v.Name)} label={`${zh ? "选择" : "Select"} ${v.Name}`} checked={ticked} onChange={(shift) => selection.toggle(v.Name, shift)} />
               <div className="row-main">
                 <div className="row-title">{v.Name}</div>
                 <div className="row-sub">{owner ? `${owner} · ${v.Driver}` : v.Driver}</div>
@@ -264,7 +270,7 @@ export function Volumes(props: { distro: string; volumes: Volume[]; containers: 
               <div className="cell muted">{v.CreatedAt ? timeAgo(new Date(v.CreatedAt), zh) : ""}</div>
               {disk.sizes && <div className="cell num">{diskSize(size(v))}</div>}
               <div className="row-actions">
-                <ConfirmButton label={t("Delete volume")} onConfirm={() => run(() => api.removeVolume(distro, v.Name))} />
+                <ConfirmButton label={`${t("Delete volume")} · ${v.Name}`} onConfirm={() => run(() => api.removeVolume(distro, v.Name))} />
               </div>
             </div>
           );

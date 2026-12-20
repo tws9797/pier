@@ -12,6 +12,14 @@
 
 Pier 默认跟随 Windows 显示语言。中文系统使用简体中文，其他系统使用英文。打开 **设置（Settings）→ 语言 / Language**，可以随时切换简体中文和英文，托盘菜单也会同步切换。**主题** 可选跟随系统、浅色或深色。两项设置都会保留，切换时无需重启 Docker。
 
+## 窗口与键盘
+
+新窗口会在鼠标所在的显示器上打开，避开任务栏。窗口变窄时，右侧详情面板会临时移到底部，拉宽后自动回到右侧。
+
+- 按 **F6** 或 **Shift+F6** 在导航栏、当前页面和已打开的面板之间切换。
+- 按 **Ctrl+F** 筛选，按 **↓** 进入列表。容器行按 **Enter** 打开面板，镜像和数据卷按 **空格** 选择，按 **Shift+空格** 连选。
+- 在面板标签上用左右方向键切换日志与详情。按 **Shift+Tab** 移到分隔条，用方向键调整大小，**Home** 和 **End** 调到最小或最大，**Enter** 恢复默认尺寸。
+
 ## 第一次使用
 
 1. 在 PowerShell 运行 `wsl --list --verbose`。找到装有 Docker Engine 的发行版，确认 **VERSION** 是 **2**。如果还没有，请先安装 [WSL2](https://learn.microsoft.com/zh-cn/windows/wsl/install) 和 [Docker Engine](https://docs.docker.com/engine/install/)。

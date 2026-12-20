@@ -6,7 +6,8 @@ import { moveRow } from "./resourceList";
 import * as api from "./api";
 import type { Container } from "./api";
 import { isActive as isUp } from "./engineStop";
-import { DEFAULT_LOGS_LAYOUT, Logs } from "./Logs";
+import { Logs } from "./Logs";
+import { DEFAULT_LOGS_LAYOUT } from "./panelLayout";
 import { ConfirmButton, Empty, formatBytes, IconButton, useStored } from "./ui";
 
 const name = (c: Container) => c.Names[0]?.replace(/^\//, "") ?? c.Id.slice(0, 12);
@@ -129,31 +130,32 @@ export function Containers(props: {
   const [cursor, setCursor] = useState<string | null>(null);
   const order = groups.flatMap(([, items]) => items.map((c) => c.Id));
   const tabStop = [cursor, selected].find((id) => id && order.includes(id)) ?? order[0];
-  const rowKey = (e: KeyboardEvent<HTMLDivElement>, id: string) => {
-    if (e.target !== e.currentTarget) return; // a button inside the row
-    const rows = [...(e.currentTarget.closest(".scroll")?.querySelectorAll<HTMLElement>(".row") ?? [])];
+  const closePanel = () => {
+    setSelected(null);
+    const row = document.querySelector<HTMLElement>(".split .row-open[aria-expanded=true]");
+    (row ?? filterBox.current)?.focus();
+  };
+  const rowKey = (e: KeyboardEvent<HTMLButtonElement>) => {
+    const rows = [...(e.currentTarget.closest(".scroll")?.querySelectorAll<HTMLElement>(".row-open") ?? [])];
     const at = rows.indexOf(e.currentTarget);
     const to = moveRow(e.key, at, rows.length);
     if (to !== null) {
       e.preventDefault();
       rows[to]?.focus();
-    } else if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      setSelected(selected === id ? null : id);
-    }
+    } else if (e.key === "Enter" && e.repeat) e.preventDefault();
   };
   useEffect(() => {
     if (props.unresponsive) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.isComposing || e.defaultPrevented || document.querySelector("dialog[open]")) return;
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
         e.preventDefault();
         const box = findBox.current && document.activeElement !== findBox.current ? findBox.current : filterBox.current;
         box?.focus();
         box?.select();
       } else if (e.key === "Escape" && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement)) {
-        setSelected(null);
-        // Focus was in the pane that is now gone: back to the list.
-        if (!document.activeElement?.closest(".row")) document.querySelector<HTMLElement>(".split > .scroll .row[tabindex='0']")?.focus();
+        if (document.activeElement?.closest(".logs")) closePanel();
+        else setSelected(null);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -171,12 +173,15 @@ export function Containers(props: {
           <input
             className="search"
             ref={filterBox}
+            aria-label={t("Filter by name or image")}
+            aria-keyshortcuts="Control+F"
             placeholder={t("Filter by name or image")}
             title={t("Ctrl+F. Down arrow for the list.")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
-              const first = () => document.querySelector<HTMLElement>(".split > .scroll .row[tabindex='0']");
+              if (e.nativeEvent.isComposing) return;
+              const first = () => document.querySelector<HTMLElement>(".split .row-open[tabindex='0']");
               if (e.key === "Escape") {
                 if (query) setQuery("");
                 else first()?.focus();
@@ -188,7 +193,7 @@ export function Containers(props: {
           />
       </header>
 
-      <div className={"split " + logsLayout.dock}>
+      <div className="split">
         <div className="scroll">
           {containers.length === 0 && (
             <Empty title={zh ? `${distro} 中暂无容器` : `No containers in ${distro}`}
@@ -246,17 +251,22 @@ export function Containers(props: {
                     <div
                       key={c.Id}
                       className={"row" + (selected === c.Id ? " selected" : "")}
-                      tabIndex={c.Id === tabStop ? 0 : -1}
-                      aria-expanded={selected === c.Id}
+                      role="group"
+                      aria-label={name(c)}
                       onFocus={() => setCursor(c.Id)}
-                      onKeyDown={(e) => rowKey(e, c.Id)}
                       onClick={() => setSelected(selected === c.Id ? null : c.Id)}
                     >
                       <span className={"dot " + (waiting ? "pending" : up ? "on" : "off")} />
-                      <div className="row-main">
-                        <div className="row-title">{c.Labels["com.docker.compose.service"] ?? name(c)}</div>
-                        <div className="row-sub">{c.Image}</div>
-                      </div>
+                      <button className="row-main row-open"
+                        tabIndex={c.Id === tabStop ? 0 : -1}
+                        aria-label={`${name(c)} · ${c.Image} · ${containerStatus(c.Status, zh)}`}
+                        title={selected === c.Id ? t("Close panel") : t("Open container details")}
+                        aria-expanded={selected === c.Id}
+                        aria-controls={selected === c.Id ? "details" : undefined}
+                        onKeyDown={rowKey}>
+                        <span className="row-title">{c.Labels["com.docker.compose.service"] ?? name(c)}</span>
+                        <span className="row-sub">{c.Image}</span>
+                      </button>
                       <div className="ports">
                         {up &&
                           publishedPorts(c).map((p) => (
@@ -343,7 +353,7 @@ export function Containers(props: {
             layout={logsLayout}
             onLayout={setLogsLayout}
             findBox={findBox}
-            onClose={() => setSelected(null)}
+            onClose={closePanel}
           />
         )}
       </div>

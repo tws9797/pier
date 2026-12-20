@@ -17,8 +17,8 @@
         "title": "Pier",
         "width": 1080,
         "height": 700,
-        "minWidth": 820,
-        "minHeight": 520,
+        "minWidth": 480,
+        "minHeight": 280,
         "decorations": false,
         "shadow": true
       }

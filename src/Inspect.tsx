@@ -89,7 +89,7 @@ export function Inspect({ distro, id, state: rowState }: { distro: string; id: s
   }, [distro, id, rowState, retry]);
 
   if (error) return (
-    <div className="inspect">
+    <div className="inspect" role="region" aria-label={t("Inspect")} tabIndex={0}>
       <div className="read-error" role="alert">
         <span>{displayError(error, zh)}</span>
         <button className="btn small" onClick={() => {
@@ -113,7 +113,7 @@ export function Inspect({ distro, id, state: rowState }: { distro: string; id: s
   const status = [displayState(state.Status ?? "", zh), state.Health?.Status && `(${displayState(state.Health.Status, zh)})`].filter(Boolean).join(" ");
 
   return (
-    <div className="inspect">
+    <div className="inspect" role="region" aria-label={t("Inspect")} tabIndex={0}>
       <Section title={t("Container")}>
         <Field name={t("Name")}>{String(info.Name ?? "").replace(/^\//, "")}</Field>
         <Field name="ID">

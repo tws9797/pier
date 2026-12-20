@@ -69,6 +69,29 @@ function StopDialog({ request, cancel, confirm }: {
 export default function App() {
   const { t, zh } = useI18n();
   const [view, setView] = useState<View>("containers");
+  // Skip long lists of ports and row actions without losing their individual
+  // Tab stops. A hidden React Activity must not capture focus.
+  useEffect(() => {
+    const cycle = (e: KeyboardEvent) => {
+      if (e.key !== "F6" || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented ||
+          e.isComposing || document.querySelector("dialog[open]")) return;
+      const visible = (selector: string) => Array.from(document.querySelectorAll<HTMLElement>(selector))
+        .find(el => el.getClientRects().length && !el.closest("[inert]") && !el.matches(":disabled"));
+      const nav = visible("nav [aria-current]");
+      const main = visible("main input.search, main select") ?? visible("main button");
+      const details = visible(".logs [role=tab][aria-selected=true]");
+      const stops = [nav, main, details].filter((el): el is HTMLElement => !!el);
+      if (!stops.length) return;
+      const active = document.activeElement;
+      const current = active?.closest(".logs") ? details : active?.closest("main") ? main : active?.closest("aside") ? nav : null;
+      const index = current ? stops.indexOf(current) : -1;
+      e.preventDefault();
+      const next = index < 0 ? (e.shiftKey ? stops.length - 1 : 0) : (index + (e.shiftKey ? -1 : 1) + stops.length) % stops.length;
+      stops[next].focus();
+    };
+    window.addEventListener("keydown", cycle);
+    return () => window.removeEventListener("keydown", cycle);
+  }, []);
   const [status, setStatus] = useState<Status | null>(null);
   const [loaded, setLoaded] = useState<Loaded>(NOTHING);
   const [containerViews] = useState(() => new Map<string, ContainerView>());
@@ -410,9 +433,9 @@ export default function App() {
       />
       <aside className="sidebar">
         <div className="brand">Pier</div>
-        <nav>
+        <nav aria-label={t("Main navigation")} aria-keyshortcuts="F6 Shift+F6">
           {nav.map((n) => (
-            <button key={n.id} aria-current={view === n.id ? "page" : undefined} className={"nav-item" + (view === n.id ? " active" : "")} onClick={() => setView(n.id)}>
+            <button key={n.id} aria-current={view === n.id ? "page" : undefined} title={n.label} className={"nav-item" + (view === n.id ? " active" : "")} onClick={() => setView(n.id)}>
               <Icon name={n.icon} />
               <span>{n.label}</span>
               {up && n.id !== "settings" && current[n.id] && !current.errors[n.id] &&
@@ -506,11 +529,12 @@ export default function App() {
         </div>
       )}
       {!installing && (error || (status && statusError)) && (
-        <div className="toast" role="alert" onClick={() => setError(null)}>
+        <div className="toast" role="alert">
           {error ? (typeof error === "string" ? displayError(error, zh)
             : <>{error.distro} · {displayError(error.message, zh)}</>) : <>{t("Showing the last known WSL status.")} {displayError(statusError ?? "", zh)}{" "}
             <button className="btn small" disabled={!!busy} onClick={refreshDistros}>{t("Try again")}</button>
           </>}
+          {error && <>{" "}<button className="btn small" onClick={() => setError(null)}>{t("Dismiss")}</button></>}
         </div>
       )}
     </div>

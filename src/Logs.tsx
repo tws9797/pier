@@ -1,6 +1,6 @@
 import { useI18n } from "./i18n";
 import { displayError } from "./locale";
-import { memo, useEffect, useMemo, useRef, useState, type PointerEvent, type RefObject } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type RefObject } from "react";
 import { ansiReader, append, type Block } from "./ansi";
 import { logMatcher, rangesFor, searchable } from "./logSearch";
 import * as api from "./api";
@@ -8,6 +8,7 @@ import { Inspect } from "./Inspect";
 import type { Panel } from "./containerView";
 import { Icon, IconButton } from "./ui";
 import { downloadLog, logText } from "./logExport";
+import { DEFAULT_LOGS_LAYOUT, panelBounds, resizeByKey, tabByKey, type LogsLayout } from "./panelLayout";
 
 const MAX_CHARS = 400_000;
 
@@ -42,14 +43,6 @@ interface Searched {
   /** Only while the block is on screen or next to it. */
   ranges?: StaticRange[];
 }
-export type LogsDock = "bottom" | "right";
-/** Where the log pane sits and how big it is in each position (px). Remembered between runs. */
-export interface LogsLayout {
-  dock: LogsDock;
-  bottom: number;
-  right: number;
-}
-export const DEFAULT_LOGS_LAYOUT: LogsLayout = { dock: "bottom", bottom: 300, right: 460 };
 
 export function Logs(props: {
   /** The distro the container lives in. */
@@ -67,10 +60,20 @@ export function Logs(props: {
 }) {
   const { t, zh } = useI18n();
   const { distro, id, title, layout, onLayout, onClose, findBox } = props;
-  const { dock } = layout;
   const root = useRef<HTMLDivElement>(null);
+  const [area, setArea] = useState({ width: 0, height: 0 });
+  useLayoutEffect(() => {
+    const parent = root.current!.parentElement!;
+    const update = () => setArea({ width: parent.clientWidth, height: parent.clientHeight });
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(parent);
+    return () => observer.disconnect();
+  }, []);
+  const bounds = panelBounds(layout, area.width, area.height);
+  const { dock, size, min, max, canDockRight } = bounds;
 
-  // Dragging the edge resizes the pane; the CSS min/max keep the list usable.
+  // Keep the same limits for pointer and keyboard interaction.
   // While dragging, the size is written straight to the element: going through
   // React state on every mouse move re-rendered the whole container list and
   // made the drag stutter. The final size is committed (and saved) on release.
@@ -80,8 +83,7 @@ export function Logs(props: {
     const area = el?.parentElement?.getBoundingClientRect();
     if (!el || !area || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
     const size = dock === "bottom" ? area.bottom - e.clientY : area.right - e.clientX;
-    const max = dock === "bottom" ? area.height - 120 : area.width - 320;
-    dragged.current = Math.round(Math.max(dock === "bottom" ? 120 : 280, Math.min(size, max)));
+    dragged.current = bounds.clamp(size);
     el.style[dock === "bottom" ? "height" : "width"] = dragged.current + "px";
   };
   const commitResize = () => {
@@ -343,13 +345,24 @@ export function Logs(props: {
   useEffect(() => () => cancelAnimationFrame(marking.current), []);
   return (
     <div
-      ref={root}
+      ref={root} id="details" role="region" aria-label={title}
       className={"logs " + dock}
-      style={dock === "bottom" ? { height: layout.bottom } : { width: layout.right }}
+      style={dock === "bottom" ? { height: size } : { width: size }}
     >
       <div
-        className="logs-resize"
-        title={t("Drag to resize, double-click to reset")}
+        className="logs-resize" tabIndex={0} role="separator"
+        aria-label={t("Resize details panel")}
+        aria-controls="details-panel"
+        aria-orientation={dock === "bottom" ? "horizontal" : "vertical"}
+        aria-valuemin={min} aria-valuemax={max} aria-valuenow={size}
+        aria-valuetext={zh ? `${size} 像素` : `${size} pixels`}
+        onKeyDown={(e) => {
+          const next = resizeByKey(e.key, bounds);
+          if (next === null) return;
+          e.preventDefault();
+          onLayout({ ...layout, [dock]: next });
+        }}
+        title={`${t("Drag to resize, double-click to reset")} · ${t("Use the arrow keys to resize or Enter to reset.")}`}
         onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
         onPointerMove={resize}
         onLostPointerCapture={commitResize}
@@ -357,9 +370,18 @@ export function Logs(props: {
       />
       <header className="logs-head">
         <span className="logs-title" title={title}>{title}</span>
-        <span className="tabs" role="tablist">
+        <span className="tabs" role="tablist" aria-label={t("Container details")}>
           {(["logs", "inspect"] as const).map((tabId) => (
-            <button key={tabId} role="tab" aria-selected={tab === tabId} className={tab === tabId ? "active" : ""} onClick={() => setTab(tabId)}>
+            <button key={tabId} id={`tab-${tabId}`} role="tab" aria-controls="details-panel"
+              tabIndex={tab === tabId ? 0 : -1} aria-selected={tab === tabId}
+              className={tab === tabId ? "active" : ""} onClick={() => setTab(tabId)}
+              onKeyDown={(e) => {
+                const next = tabByKey(e.key, tabId);
+                if (!next) return;
+                e.preventDefault();
+                setTab(next);
+                document.getElementById(`tab-${next}`)?.focus();
+              }}>
               {tabId === "logs" ? t("Logs") : t("Inspect")}
             </button>
           ))}
@@ -377,6 +399,7 @@ export function Logs(props: {
                 value={find}
                 onChange={(e) => setFind(e.target.value)}
                 onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing) return;
                   if (e.key === "Enter") step(e.shiftKey ? 1 : -1);
                   else if (e.key === "Escape") {
                     // First the search goes, then the box is left; the pane stays.
@@ -407,39 +430,41 @@ export function Logs(props: {
             </button>
           </span>
         </div>}
-        <IconButton
+        {canDockRight && <IconButton
           icon={dock === "bottom" ? "dock-right" : "dock-bottom"}
           label={dock === "bottom" ? t("Move to the side") : t("Move to the bottom")}
           onClick={() => onLayout({ ...layout, dock: dock === "bottom" ? "right" : "bottom" })}
-        />
+        />}
         <IconButton icon="close" label={t("Close panel")} onClick={onClose} />
       </header>
-      {tab === "inspect" && <Inspect distro={distro} id={id} state={props.state} />}
-      {tab === "logs" && exportError && (
-        <div className="read-error" role="alert">
-          <span>{exportError}</span>
-          <button className="btn small" onClick={() => setExportError("")}>{t("Dismiss")}</button>
-        </div>
-      )}
-      {tab === "logs" && error && (
-        <div className="read-error" role="alert">
-          <span>{displayError(error, zh)}</span>
-          <button className="btn small" onClick={() => setRun((n) => n + 1)}>{t("Retry logs")}</button>
-        </div>
-      )}
-      <pre
-        ref={box}
-        hidden={tab !== "logs"}
-        className="logs-body"
-        tabIndex={-1}
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
-          markSoon();
-        }}
-      >
-        {blocks.length === 0 ? (error ? null : t("No output yet.")) : blocks.map((block) => <LogBlock key={block.at} block={block} />)}
-      </pre>
+      <div className="details-panel" id="details-panel" role="tabpanel" aria-labelledby={`tab-${tab}`}>
+        {tab === "inspect" && <Inspect distro={distro} id={id} state={props.state} />}
+        {tab === "logs" && exportError && (
+          <div className="read-error" role="alert">
+            <span>{exportError}</span>
+            <button className="btn small" onClick={() => setExportError("")}>{t("Dismiss")}</button>
+          </div>
+        )}
+        {tab === "logs" && error && (
+          <div className="read-error" role="alert">
+            <span>{displayError(error, zh)}</span>
+            <button className="btn small" onClick={() => setRun((n) => n + 1)}>{t("Retry logs")}</button>
+          </div>
+        )}
+        <pre
+          ref={box}
+          hidden={tab !== "logs"}
+          className="logs-body"
+          tabIndex={0} aria-label={t("Logs")} role="region"
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+            markSoon();
+          }}
+        >
+          {blocks.length === 0 ? (error ? null : t("No output yet.")) : blocks.map((block) => <LogBlock key={block.at} block={block} />)}
+        </pre>
+      </div>
     </div>
   );
 }

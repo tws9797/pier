@@ -68,17 +68,25 @@ environment variables and raw JSON as sensitive when sharing screenshots.
 
 | To do this | Use |
 | --- | --- |
+| Move between navigation, page controls and the open details panel | F6 or Shift+F6 |
 | Filter by container name or image | Ctrl+F with the panel closed |
 | Filter images or volumes | Ctrl+F on the corresponding page |
 | Select a visible image or volume | Space on a row, Shift+Space for a range |
 | Navigate the filtered list | Down from the filter, then Up, Down, Home or End |
 | Toggle a row's panel | Enter or Space on the row |
+| Switch between Logs and Inspect | Left or Right on a tab, or Home and End |
+| Resize the details panel | Shift+Tab from the selected tab to the divider, then use the arrow keys. Home and End go to the limits. Enter resets the size. |
 | Search a log | Ctrl+F with Logs open |
 | Move to the previous or next match | Enter or Shift+Enter in the search box |
 | Clear a search or dismiss a confirmation | Esc |
 
-Use the panel's split icon to move it to the side or bottom. Drag its
-divider to resize. A Compose group's start and stop buttons affect the
+New windows open on the display under the pointer. When a window no longer
+fits the destination screen, Pier uses its available area, excluding the taskbar.
+Use the panel's split icon to move it to the side or bottom. A narrow window
+temporarily moves a side panel below the list. Widen the window to restore it.
+Drag the divider or use the keyboard to resize it.
+
+A Compose group's start and stop buttons affect the
 matching rows while a filter is active. Clear the filter to target the
 whole project.
 
