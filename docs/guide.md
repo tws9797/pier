@@ -56,6 +56,8 @@ environment variables and raw JSON as sensitive when sharing screenshots.
 | To do this | Use |
 | --- | --- |
 | Filter by container name or image | Ctrl+F with the panel closed |
+| Filter images or volumes | Ctrl+F on the corresponding page |
+| Select a visible image or volume | Space on a row, Shift+Space for a range |
 | Navigate the filtered list | Down from the filter, then Up, Down, Home or End |
 | Toggle a row's panel | Enter or Space on the row |
 | Search a log | Ctrl+F with Logs open |
@@ -66,6 +68,30 @@ Use the panel's split icon to move it to the side or bottom. Drag its
 divider to resize. A Compose group's start and stop buttons affect the
 matching rows while a filter is active. Clear the filter to target the
 whole project.
+
+On **Images** or **Volumes**, filtering removes hidden items from the
+selection and hides **Remove unused**. Choose **Disk usage** to measure
+all resources on the selected engine, including those outside the filter.
+Use **Largest first** to sort and **Refresh usage** to update the snapshot.
+There is no background scan. A dash means that the size is unknown.
+Shared layers can make the space recovered differ from the estimate.
+An unused volume may still contain important data.
+
+In **Logs**, **Copy logs** copies the selection inside the log or all
+loaded text if nothing is selected. **Save loaded logs** downloads the
+loaded portion as plain text. Older history may have been trimmed.
+Review the file for sensitive data before sharing it.
+
+## Use Pier from the tray
+
+Right-click the icon for the selected distro and engine state. **Check
+status** requests a fresh check without waking a sleeping engine. **Start
+engine** starts Docker in the selected distro. **Stop engine** asks for
+confirmation even if no active containers were found. It leaves the WSL
+distro itself alone. A change of target cancels the pending action.
+
+Minimizing asks WebView2 to reduce its working set. Closing the window
+releases the webview and keeps the tray and Windows Docker pipe available.
 
 In the same window, Pier remembers the filter, open panel and log search
 separately for each distro. Restarting Docker or switching back restores

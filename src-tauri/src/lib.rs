@@ -4,6 +4,7 @@ mod diagnostics;
 mod docker;
 mod engine;
 mod startup;
+mod tray;
 mod update;
 mod wsl;
 mod wslconfig;
@@ -20,8 +21,6 @@ use hyper::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::ipc::Channel;
-use tauri::menu::{Menu, MenuItem};
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
 
 #[derive(Default, Clone, Serialize, Deserialize)]
@@ -529,13 +528,13 @@ const STATUS_TIMEOUT: Duration = Duration::from_secs(3);
 /// Reuse a recent answer between probes. Never boot a stopped distro.
 #[tauri::command]
 async fn status(state: State<'_, AppState>, rescan: Option<bool>) -> Result<Status, String> {
-    probe(&state, rescan.unwrap_or(false)).await
+    probe(&state, rescan.unwrap_or(false), false).await
 }
 
 /// What `status` does, callable without a window: finds out whether the
 /// engine is up and records it, which is what makes the keep-alive, the event
 /// stream and the idle rule take hold.
-async fn probe(state: &AppState, rescan: bool) -> Result<Status, String> {
+async fn probe(state: &AppState, rescan: bool, tray_check: bool) -> Result<Status, String> {
     // Serialize detection with explicit switches. An old list arriving
     // after a switch must never disconnect a newly selected engine.
     let mut cached = state.distros.lock().await;
@@ -567,7 +566,7 @@ async fn probe(state: &AppState, rescan: bool) -> Result<Status, String> {
     // Only confirmed answers can change the engine's keep-alive.
     let mut known = true;
     if let Some(d) = &distro {
-        if target.as_ref().is_some_and(|t| engine.cached_running(t)) {
+        if !tray_check && target.as_ref().is_some_and(|t| engine.cached_running(t)) {
             known = false; // cached answers must not renew the health check
             distro_running = true;
             engine_running = true;
@@ -580,7 +579,9 @@ async fn probe(state: &AppState, rescan: bool) -> Result<Status, String> {
             // No probe while the engine is being stopped, or if it changed
             // hands while WSL was answering: by the time the probe ran the
             // distro may have been shut down, and its relay would boot it.
-            let probe = target.as_ref().filter(|t| distro_running && engine.can_probe(t));
+            let probe = target.as_ref().filter(|t| {
+                distro_running && engine.can_probe(t) && !(tray_check && engine.is_asleep())
+            });
             if let Some(target) = probe {
                 // One request answers both "is it up" and "which version".
                 let started = Instant::now();
@@ -1506,39 +1507,13 @@ pub fn run() {
                 // watched, put to sleep when idle). It boots nothing.
                 let handle = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
-                    let _ = probe(&handle.state::<AppState>(), false).await;
+                    let _ = probe(&handle.state::<AppState>(), false, false).await;
                 });
             } else {
                 show_main(app.handle());
             }
 
-            let show = MenuItem::with_id(app, "show", "Open Pier", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show, &quit])?;
-            TrayIconBuilder::new()
-                .icon(app.default_window_icon().unwrap().clone())
-                .tooltip("Pier")
-                .menu(&menu)
-                .show_menu_on_left_click(false)
-                .on_menu_event(|app, event| match event.id.as_ref() {
-                    "show" => show_main(app),
-                    "quit" => {
-                        app.state::<AppState>().engine.drop_all_keepalives();
-                        app.exit(0);
-                    }
-                    _ => {}
-                })
-                .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click {
-                        button: MouseButton::Left,
-                        button_state: MouseButtonState::Up,
-                        ..
-                    } = event
-                    {
-                        show_main(tray.app_handle());
-                    }
-                })
-                .build(app)?;
+            tray::install(app)?;
             Ok(())
         })
         // A destroyed window can no longer stop its own log streams, and a

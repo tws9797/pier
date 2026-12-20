@@ -610,6 +610,14 @@ impl Engine {
         self.sleeping.load(Ordering::Relaxed) || self.waking.load(Ordering::Relaxed)
     }
 
+    pub fn is_starting(&self) -> bool {
+        self.pending_starts.load(Ordering::Relaxed) != 0
+    }
+
+    pub fn awaiting_reply(&self) -> bool {
+        self.probe_failures.load(Ordering::Relaxed) > 0 && self.expected.load(Ordering::Relaxed)
+    }
+
     // ---- starting and waking -------------------------------------------
 
     // Start, wake, stop and select are the only ways the engine changes hands.
@@ -1507,6 +1515,54 @@ mod tests {
         }
         assert!(!engine.probe_failed(&target, Instant::now()), "never three in a row");
         assert!(engine.expected.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn tray_reads_do_not_prevent_sleep_or_wake_a_sleeping_engine() {
+        use crate::tray::{snapshot, Action};
+        let engine = idle_engine();
+        let original = engine.target().unwrap();
+        assert_eq!(snapshot(&engine).1, Some(Action::Stop(original.clone())));
+        assert!(engine.try_sleep(Duration::ZERO));
+        let asleep = engine.target().unwrap();
+        assert_ne!(original, asleep);
+        for _ in 0..3 {
+            let (text, action) = snapshot(&engine);
+            assert!(text.starts_with("Sleeping"));
+            assert_eq!(action, Some(Action::Start(asleep.clone())));
+            assert!(!engine.holds("test"));
+            assert!(engine.is_asleep());
+        }
+    }
+
+    #[test]
+    fn a_tray_action_expires_even_after_switching_back_to_the_same_name() {
+        use crate::tray::snapshot;
+        let engine = engine_recording_starts("a", Ok(())).0;
+        let choice = snapshot(&engine).1.unwrap();
+        engine.select("b".into());
+        engine.select("a".into());
+        assert_ne!(snapshot(&engine).1.unwrap(), choice);
+        engine.reconcile(None);
+        assert!(snapshot(&engine).1.is_none());
+    }
+
+    #[tokio::test]
+    async fn tray_never_reports_running_after_a_failed_health_check() {
+        use crate::tray::{snapshot, Action};
+        let mut engine = idle_engine();
+        engine.backend.daemon_alive = Box::new(|_| Box::pin(async { Some(true) }));
+        let t = engine.target().unwrap();
+        assert!(snapshot(&engine).0.contains("last known"));
+        engine.seen_running(&t);
+        assert!(snapshot(&engine).0.starts_with("Running ·"));
+        for _ in 0..PROBE_FAILURES_TO_STOP {
+            engine.probe_failed(&t, Instant::now());
+            assert!(!snapshot(&engine).0.contains("Running"));
+        }
+        assert!(!engine.confirm_down(&t).await);
+        assert!(snapshot(&engine).0.starts_with("Not responding"));
+        assert_eq!(snapshot(&engine).1, Some(Action::Stop(t)));
     }
 
     #[tokio::test]

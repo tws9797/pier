@@ -49,6 +49,12 @@ docker run --rm alpine:3.21 sh -c 'echo "Hello from Pier" && sleep 120'
 
 **默认不随 Windows 登录启动。** 选择 Pier 作为 Docker 上下文也不会开启自启动。只有你主动勾选 **Settings → Start when I sign in to Windows**，Pier 才会在登录时进入托盘。取消勾选即可关闭。
 
+在 rc.1 中，右键托盘图标可以查看上次已知的引擎状态。**Check status** 不会唤醒休眠的引擎。**Stop engine** 会先确认目标发行版和可能受影响的工作，只停止 Docker。
+
+在 **Images** 和 **Volumes** 中按 Ctrl+F 筛选，方向键移动，空格选择，Shift+空格连续选择。筛选会取消隐藏项的勾选。点击 **Disk usage** 才会计算整个引擎的占用，可按大小排序。可回收量为估算值，未使用的卷也可能存有重要数据。
+
+**Logs** 中可以复制选中的文字，或保存当前已加载的纯文本日志。较早的记录可能已被截断，分享前请检查敏感信息。
+
 如果重启后提示找不到 `pier_docker`，先打开 Pier，用 `docker context show` 核对当前上下文。若引擎显示已停止，确认发行版后点击 **Start engine**。关闭窗口会保留托盘和管道，选择 **Quit** 才会退出。
 
 如果 Windows 已有 `docker.exe`，可在 PowerShell 里只针对一次查询指定 Pier，保留当前 Docker 上下文。

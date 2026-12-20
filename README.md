@@ -33,6 +33,10 @@ Windows tray and uses the WSL environment you already have.
 - **Connect your tools.** Point the Windows Docker CLI at Pier and switch
   back to your previous context from Settings.
 
+In the 1.0 release candidate you can check and control the engine from
+the tray, filter images and volumes with Ctrl+F, measure disk usage on
+demand and export loaded logs as plain text. See the [guide](docs/guide.md).
+
 ## Get started
 
 Pier targets Windows 11 x64 with WSL 2 and an existing Docker Engine.
