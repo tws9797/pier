@@ -1360,6 +1360,46 @@ impl Backoff {
     }
 }
 
+/// Ask WebView2 to trim inactive pages without suspending scripts or IPC.
+/// Windows delivers a resize on both minimise and restore, including from
+/// the taskbar. Losing focus alone should never slow down a visible window.
+#[cfg(windows)]
+fn track_window_memory(window: &tauri::WebviewWindow) {
+    use std::sync::atomic::AtomicBool;
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    };
+    use windows_core::Interface;
+
+    let low = AtomicBool::new(false);
+    let main = window.clone();
+    window.on_window_event(move |event| {
+        if !matches!(event, WindowEvent::Resized(_)) {
+            return;
+        }
+        let Ok(minimised) = main.is_minimized() else { return };
+        if low.swap(minimised, Ordering::Relaxed) == minimised {
+            return;
+        }
+        let level = if minimised {
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+        } else {
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+        };
+        // SAFETY: with_webview runs on the controller's UI thread.
+        let _ = main.with_webview(move |view| unsafe {
+            let controller = view.controller();
+            // Minimising the parent alone can leave the document visible
+            // and polling. Visibility changes also pause UI reads and logs.
+            let _ = controller.SetIsVisible(!minimised);
+            // Older runtimes may lack the memory hint.
+            if let Ok(core) = controller.CoreWebView2().and_then(|core| core.cast::<ICoreWebView2_19>()) {
+                let _ = core.SetMemoryUsageTargetLevel(level);
+            }
+        });
+    });
+}
+
 /// Shows the main window. Closing it destroys it (and its WebView2
 /// processes, the bulk of Pier's memory), so it is created again here when
 /// it is not there. Only the tray icon, the pipe bridge and the event watcher
@@ -1391,6 +1431,8 @@ fn show_main(app: &AppHandle) {
         .and_then(|b| b.build());
     match built {
         Ok(window) => {
+            #[cfg(windows)]
+            track_window_memory(&window);
             let _ = window.set_focus();
         }
         Err(e) => eprintln!("could not open the main window: {e}"),
