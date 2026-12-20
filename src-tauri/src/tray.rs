@@ -2,7 +2,7 @@
 //! probe. A command is bound to the target and epoch shown in the menu.
 use crate::{
     engine::{Engine, Target},
-    AppState,
+    AppState, Language,
 };
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -20,35 +20,67 @@ pub(super) enum Action {
     Stop(Target),
 }
 
-pub(super) fn snapshot(engine: &Engine) -> (String, Option<Action>) {
+pub(super) fn snapshot(engine: &Engine, lang: Language) -> (String, Option<Action>) {
     let Ok(t) = engine.target() else {
-        return ("No engine selected".into(), None);
+        return (lang.text("No engine selected", "未选择引擎").into(), None);
     };
     let name = t.distro.clone();
     let (state, action) = if engine.is_stopping(&name) {
-        ("Stopping", None)
+        (lang.text("Stopping", "正在停止"), None)
     } else if engine.is_starting() {
-        ("Starting", None)
+        (lang.text("Starting", "正在启动"), None)
     } else if engine.is_asleep() {
-        ("Sleeping", Some(Action::Start(t)))
+        (lang.text("Sleeping", "已休眠"), Some(Action::Start(t)))
     } else if engine.unresponsive() {
-        ("Not responding", Some(Action::Stop(t)))
+        (lang.text("Not responding", "无响应"), Some(Action::Stop(t)))
     } else if engine.awaiting_reply() {
-        ("No reply yet", Some(Action::Stop(t)))
+        (lang.text("No reply yet", "等待响应"), Some(Action::Stop(t)))
     } else if engine.up.load(Ordering::Relaxed) {
         let label = if engine.cached_running(&t) {
-            "Running"
+            lang.text("Running", "运行中")
         } else {
-            "Running (last known)"
+            lang.text("Running (last known)", "上次检查时运行中")
         };
         (label, Some(Action::Stop(t)))
     } else {
-        ("Stopped (last known)", Some(Action::Start(t)))
+        (
+            lang.text("Stopped (last known)", "上次检查时已停止"),
+            Some(Action::Start(t)),
+        )
     };
     (format!("{state} · {name}"), action)
 }
 
+fn language(app: &AppHandle) -> Language {
+    app.state::<AppState>()
+        .preferred
+        .lock()
+        .unwrap()
+        .language
+        .resolved()
+}
+
+pub fn localize(app: &AppHandle) {
+    let controls = app.state::<Arc<Controls>>();
+    let lang = language(app);
+    let _ = controls.show.set_text(lang.text("Open Pier", "打开 Pier"));
+    let _ = controls.quit.set_text(lang.text("Quit", "退出 Pier"));
+    let _ = controls
+        .check
+        .set_text(lang.text("Check status…", "检查状态…"));
+    let _ = controls
+        .start
+        .set_text(lang.text("Start engine", "启动引擎"));
+    let _ = controls
+        .stop
+        .set_text(lang.text("Stop engine…", "停止引擎…"));
+    controls.render(app);
+}
+
 struct Controls {
+    show: MenuItem<tauri::Wry>,
+    quit: MenuItem<tauri::Wry>,
+    check: MenuItem<tauri::Wry>,
     label: MenuItem<tauri::Wry>,
     start: MenuItem<tauri::Wry>,
     stop: MenuItem<tauri::Wry>,
@@ -58,10 +90,14 @@ struct Controls {
 
 impl Controls {
     fn render(&self, app: &AppHandle) {
+        let lang = language(app);
         let (label, action) = if self.busy.load(Ordering::Acquire) {
-            ("Operation in progress…".into(), None)
+            (
+                lang.text("Operation in progress…", "正在处理…").into(),
+                None,
+            )
         } else {
-            snapshot(&app.state::<AppState>().engine)
+            snapshot(&app.state::<AppState>().engine, lang)
         };
         *self.shown.lock().unwrap() = None;
         if self.label.set_text(label.replace('&', "&&")).is_ok()
@@ -101,21 +137,24 @@ impl Controls {
 }
 
 async fn run(app: &AppHandle, action: Option<Action>) -> Result<(), String> {
+    let lang = language(app);
     let state = app.state::<AppState>();
     let engine = &state.engine;
     let Some(action) = action else {
         if !engine.is_asleep() && !engine.is_starting() {
             crate::probe(&state, true, true).await?;
         }
-        dialog(snapshot(engine).0, false).await;
+        dialog(snapshot(engine, lang).0, false).await;
         return Ok(());
     };
     let check = || {
-        if snapshot(engine).1.as_ref() != Some(&action) {
-            return Err(
-                "The selected engine or its state changed. Check its status and try again."
-                    .to_string(),
-            );
+        if snapshot(engine, lang).1.as_ref() != Some(&action) {
+            return Err(lang
+                .text(
+                    "The selected engine or its state changed. Check its status and try again.",
+                    "已切换引擎或引擎状态已变化。请重新检查后再试。",
+                )
+                .to_string());
         }
         Ok(())
     };
@@ -123,7 +162,7 @@ async fn run(app: &AppHandle, action: Option<Action>) -> Result<(), String> {
     match &action {
         Action::Start(t) => crate::engine_start(state, t.distro.clone()).await,
         Action::Stop(t) => {
-            let warning = stop_warning(engine, t).await;
+            let warning = stop_warning(engine, t, lang).await;
             check()?;
             if !dialog(warning, true).await {
                 return Ok(());
@@ -135,10 +174,14 @@ async fn run(app: &AppHandle, action: Option<Action>) -> Result<(), String> {
     }
 }
 
-async fn stop_warning(engine: &Engine, target: &Target) -> String {
+async fn stop_warning(engine: &Engine, target: &Target, lang: Language) -> String {
     let name = &target.distro;
     let details = if engine.unresponsive() {
-        "Docker is not responding. Stopping it may interrupt running containers.".into()
+        lang.text(
+            "Docker is not responding. Stopping it may interrupt running containers.",
+            "Docker 无响应，停止引擎可能中断运行中的容器。",
+        )
+        .into()
     } else {
         let read = async {
             if !crate::wsl::running().await.ok()?.contains(name) || !engine.still(target) {
@@ -154,17 +197,33 @@ async fn stop_warning(engine: &Engine, target: &Target) -> String {
             .ok()
             .flatten()
         {
-            Some(0) => "No active containers were found.".into(),
+            Some(0) => lang
+                .text("No active containers were found.", "未发现活动容器。")
+                .into(),
+            Some(n) if lang == Language::Zh => format!("可能会停止 {n} 个活动容器。"),
             Some(1) => "1 active container may stop.".into(),
             Some(n) => format!("{n} active containers may stop."),
-            None => "Pier could not verify whether Docker is idle.".into(),
+            None => lang
+                .text(
+                    "Pier could not verify whether Docker is idle.",
+                    "无法确认 Docker 是否空闲。",
+                )
+                .into(),
         }
     };
     let connected = if engine.connections() > 0 {
-        " Windows tools connected through Pier will be disconnected."
+        lang.text(
+            " Windows tools connected through Pier will be disconnected.",
+            "通过 Pier 连接的 Windows 工具将断开连接。",
+        )
     } else {
         ""
     };
+    if lang == Language::Zh {
+        return format!(
+            "停止 {name} 中的 Docker 吗？\n\n{details}{connected}正在进行的操作可能会中断。"
+        );
+    }
     format!("Stop Docker in {name}?\n\n{details}{connected} Work in progress may be interrupted.")
 }
 
@@ -211,6 +270,9 @@ pub fn install(app: &tauri::App) -> tauri::Result<()> {
     let quit = item("quit", "Quit", true)?;
     let check = item("check", "Check status…", true)?;
     let controls = Arc::new(Controls {
+        show,
+        quit,
+        check,
         label: item("status", "Checking engine…", false)?,
         start: item("start", "Start engine", false)?,
         stop: item("stop", "Stop engine…", false)?,
@@ -221,13 +283,15 @@ pub fn install(app: &tauri::App) -> tauri::Result<()> {
         app,
         &[
             &controls.label,
-            &check,
+            &controls.check,
             &controls.start,
             &controls.stop,
-            &show,
-            &quit,
+            &controls.show,
+            &controls.quit,
         ],
     )?;
+    app.manage(controls.clone());
+    localize(app.handle());
     let commands = controls.clone();
     TrayIconBuilder::new()
         .icon(app.default_window_icon().unwrap().clone())

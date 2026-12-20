@@ -5,11 +5,12 @@
   --bg-active: #333333;
   --border: #363636;
   --text: #dadada;
-  --muted: #8f8f8f;
-  --accent: #a88bfa;
+  --muted: #a0a0a0;
+  --accent: #b69bff;
+  --on-accent: #1e1e1e;
   --green: #5fb37c;
   --amber: #d9a441;
-  --red: #e5686b;
+  --red: #ff8386;
   /* The 16 colours a program can name in its log output: 0-7 black, red,
      green, yellow, blue, magenta, cyan, white; 8-15 the bright ones. "Black"
      and "white" are greys that can be read on the log pane in this scheme. */
@@ -35,37 +36,36 @@
   color-scheme: dark;
 }
 
-@media (prefers-color-scheme: light) {
-  :root {
-    --bg: #ffffff;
-    --bg-side: #f6f6f6;
-    --bg-hover: #f0f0f0;
-    --bg-active: #e7e7e7;
-    --border: #e0e0e0;
-    --text: #2e2e2e;
-    --muted: #7a7a7a;
-    --accent: #7a51d8;
-    --green: #2f9e58;
-    --amber: #b9821a;
-    --red: #cf4a4d;
-    --ansi-0: #2e2e2e;
-    --ansi-1: #c33b3e;
-    --ansi-2: #23803f;
-    --ansi-3: #946200;
-    --ansi-4: #1f5fc4;
-    --ansi-5: #8a3fc0;
-    --ansi-6: #0d7c85;
-    --ansi-7: #6f6f6f;
-    --ansi-8: #8a8a8a;
-    --ansi-9: #cf4a4d;
-    --ansi-10: #2f9e58;
-    --ansi-11: #a8760f;
-    --ansi-12: #3b78d8;
-    --ansi-13: #9a55d0;
-    --ansi-14: #1a8f99;
-    --ansi-15: #4a4a4a;
-    color-scheme: light;
-  }
+:root[data-theme="light"] {
+  --bg: #ffffff;
+  --bg-side: #f6f6f6;
+  --bg-hover: #f0f0f0;
+  --bg-active: #e7e7e7;
+  --border: #e0e0e0;
+  --text: #2e2e2e;
+  --muted: #606060;
+  --accent: #693ebd;
+  --on-accent: #fff;
+  --green: #2f9e58;
+  --amber: #b9821a;
+  --red: #b52e37;
+  --ansi-0: #2e2e2e;
+  --ansi-1: #c33b3e;
+  --ansi-2: #23803f;
+  --ansi-3: #946200;
+  --ansi-4: #1f5fc4;
+  --ansi-5: #8a3fc0;
+  --ansi-6: #0d7c85;
+  --ansi-7: #6f6f6f;
+  --ansi-8: #8a8a8a;
+  --ansi-9: #cf4a4d;
+  --ansi-10: #2f9e58;
+  --ansi-11: #a8760f;
+  --ansi-12: #3b78d8;
+  --ansi-13: #9a55d0;
+  --ansi-14: #1a8f99;
+  --ansi-15: #4a4a4a;
+  color-scheme: light;
 }
 
 * {
@@ -82,7 +82,7 @@ body,
 body {
   background: var(--bg);
   color: var(--text);
-  font: 13px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  font: 13px/1.45 "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
   user-select: none;
   overflow: hidden;
 }
@@ -94,7 +94,8 @@ select {
   color: inherit;
 }
 
-.muted {
+.muted,
+input::placeholder {
   color: var(--muted);
 }
 .mono {
@@ -317,6 +318,7 @@ nav {
   }
 }
 @media (max-width: 960px) {
+  .desktop .sidebar { width: 176px; }
   .desktop .toolbar {
     gap: 6px;
     padding-left: 10px;
@@ -633,7 +635,7 @@ button:focus-visible {
 .btn.primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 .btn.primary:hover:not(:disabled) {
   background: var(--accent);
@@ -1017,6 +1019,16 @@ button:disabled {
 .settings section:last-child {
   border-bottom: 0;
 }
+.display-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+.display-options label { font-weight: 600; }
+.display-options select { display: block; width: 100%; margin-top: 8px; font-weight: 400; }
+:lang(zh) .settings p, :lang(zh) .setup p { line-height: 1.65; }
+:lang(zh) .group-name { letter-spacing: normal; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .settings .btn + .btn {
   margin-left: 8px;
 }

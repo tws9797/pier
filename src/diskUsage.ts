@@ -33,7 +33,7 @@ function sum<T>(items: T[] | null | undefined, size: (item: T) => Size): Size {
   return total;
 }
 
-function category(name: string, usage: Usage<unknown> | undefined, size: Size, unused: Size) {
+function category(name: "Images" | "Containers" | "Volumes" | "Build cache", usage: Usage<unknown> | undefined, size: Size, unused: Size) {
   const total = bytes(usage?.TotalSize) ?? size;
   const free = bytes(usage?.Reclaimable) ?? unused;
   return { name, total, free: free !== null && total !== null && free > total ? null : free };

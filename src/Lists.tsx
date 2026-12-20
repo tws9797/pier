@@ -1,3 +1,4 @@
+import { useI18n } from "./i18n";
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import * as api from "./api";
 import { diskSize, useDiskUsage } from "./UsagePanel";
@@ -11,7 +12,8 @@ type Selection = ReturnType<typeof useSelection>;
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-function useFilteredList(ids: string[], query: string, change: (value: string) => void, noun: string) {
+function useFilteredList(ids: string[], query: string, change: (value: string) => void, noun: "images" | "volumes") {
+  const { t } = useI18n();
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -52,9 +54,10 @@ function useFilteredList(ids: string[], query: string, change: (value: string) =
       }
     },
   });
+  const placeholder = t(noun === "images" ? "Filter images" : "Filter volumes");
   const filter = (
     <input type="search" className="search" ref={input} value={query} spellCheck={false}
-      aria-label={`Filter ${noun}`} placeholder={`Filter ${noun}`} title="Ctrl+F to filter. Down arrow for the list."
+      aria-label={placeholder} placeholder={placeholder} title={t("Ctrl+F to filter. Down arrow for the list.")}
       onChange={(e) => change(e.target.value)}
       onKeyDown={(e) => {
         if (e.key === "ArrowDown" || (e.key === "Escape" && !query)) {
@@ -64,7 +67,7 @@ function useFilteredList(ids: string[], query: string, change: (value: string) =
       }} />
   );
   const empty = query.trim() && !ids.length && (
-    <Empty title={`No matching ${noun}`}><button className="btn" onClick={reset}>Clear filter</button></Empty>
+    <Empty title={t(noun === "images" ? "No matching images" : "No matching volumes")}><button className="btn" onClick={reset}>{t("Clear filter")}</button></Empty>
   );
   return { selection, row, list, filter, empty };
 }
@@ -75,28 +78,30 @@ function useFilteredList(ids: string[], query: string, change: (value: string) =
  */
 function BulkActions(props: {
   selection: Selection;
-  noun: string;
+  noun: "image" | "volume";
   removing: boolean;
   remove: (id: string) => Promise<unknown>;
   run: Run;
   prune: React.ReactNode;
 }) {
+  const { t, zh } = useI18n();
   const { selection, noun } = props;
+  const resource = noun === "image" ? "镜像" : "数据卷";
   if (props.removing) {
-    return <button className="btn" disabled><span className="spinner" />Removing {noun}s…</button>;
+    return <button className="btn" disabled><span className="spinner" />{zh ? `正在删除${resource}…` : `Removing ${noun}s…`}</button>;
   }
   const count = selection.selected.size;
   if (count === 0) return <>{props.prune}</>;
   return (
     <>
       <button className="btn" onClick={selection.clear}>
-        Clear
+        {t("Clear selection")}
       </button>
       <ConfirmTextButton
         key="bulk"
         targets={[...selection.selected]}
-        text={`Delete ${plural(count, noun)}`}
-        confirmText={`Click again to delete ${plural(count, noun)}`}
+        text={zh ? `删除 ${count} 个${resource}` : `Delete ${plural(count, noun)}`}
+        confirmText={zh ? `确认删除 ${count} 个${resource}` : `Click again to delete ${plural(count, noun)}`}
         onConfirm={() => props.run(() => api.runEach([...selection.selected], props.remove, "could not be deleted"))}
       />
     </>
@@ -109,8 +114,9 @@ function BulkActions(props: {
 export function Images({ distro, images, run, form, removing, remove }: {
   distro: string; images: Image[]; run: Run; form: PullForm; removing: boolean; remove: Run;
 }) {
+  const { t, zh } = useI18n();
   const [query, setQuery] = useState("");
-  const sorted = matchingImages(images, query);
+  const sorted = matchingImages(images, query, zh ? "未标记" : undefined);
   const disk = useDiskUsage(distro);
   if (disk.largest) sorted.sort((a, b) => b.image.Size - a.image.Size);
   const unused = images.filter((i) => i.Containers === 0).map((i) => i.Id);
@@ -123,23 +129,23 @@ export function Images({ distro, images, run, form, removing, remove }: {
     <div className="pane">
       <header className="toolbar resource-tools">
         <Check
-          label="Select all visible images"
+          label={t("Select all visible images")}
           disabled={removing || !sorted.length}
           checked={selection.all}
           partial={selection.some}
           onChange={selection.toggleAll}
         />
-        <h1>Images</h1>
+        <h1>{t("Images")}</h1>
         <span className="muted">
           {selection.selected.size > 0
-            ? `${selection.selected.size} of ${sorted.length} selected`
-            : query.trim() ? `${sorted.length} of ${images.length}`
-            : plural(images.length, "image")}
+            ? zh ? `已选 ${selection.selected.size}/${sorted.length}` : `${selection.selected.size} of ${sorted.length} selected`
+            : query.trim() ? `${sorted.length}${zh ? "/" : " of "}${images.length}`
+            : zh ? `${images.length} 个镜像` : plural(images.length, "image")}
         </span>
         {filter}
         {!removing && !pulling && (!form.draft || form.draft.result) && (
           <button className="btn" onClick={() => form.update({ image: "" })}>
-            Pull image
+            {t("Pull image")}
           </button>
         )}
         <BulkActions
@@ -152,8 +158,8 @@ export function Images({ distro, images, run, form, removing, remove }: {
             !query.trim() && <ConfirmTextButton
               key="prune"
               targets={unused}
-              text={`Remove unused${unused.length ? ` (${unused.length})` : ""}`}
-              confirmText="Delete all unused images"
+              text={`${t("Remove unused")}${unused.length ? ` (${unused.length})` : ""}`}
+              confirmText={t("Delete all unused images")}
               disabled={pulling || !unused.length}
               onConfirm={() => remove(() => api.pruneImages(distro))}
             />
@@ -163,7 +169,7 @@ export function Images({ distro, images, run, form, removing, remove }: {
       {(pulling || (!removing && form.draft)) && <PullBar distro={distro} run={run} form={form} />}
       {disk.panel}
       <div className="scroll" ref={list} inert={removing}>
-        {images.length === 0 && <Empty title="No images" hint="Pulled and built images appear here." />}
+        {images.length === 0 && <Empty title={t("No images")} hint={t("Pulled and built images appear here.")} />}
         {images.length > 0 && empty}
         {sorted.map(({ image: img, tag }) => {
           const ticked = selection.selected.has(img.Id);
@@ -173,16 +179,16 @@ export function Images({ distro, images, run, form, removing, remove }: {
               className={"row pick" + (ticked ? " selected" : "")}
               {...row(img.Id)}
             >
-              <Check label={`Select ${tag}`} checked={ticked} onChange={(shift) => selection.toggle(img.Id, shift)} />
+              <Check label={`${zh ? "选择" : "Select"} ${tag}`} checked={ticked} onChange={(shift) => selection.toggle(img.Id, shift)} />
               <div className="row-main">
                 <div className="row-title">{tag}</div>
                 <div className="row-sub mono">{img.Id.replace("sha256:", "").slice(0, 12)}</div>
               </div>
-              {img.Containers > 0 && <span className="badge">in use</span>}
-              <div className="cell muted">{timeAgo(new Date(img.Created * 1000))}</div>
+              {img.Containers > 0 && <span className="badge">{t("in use")}</span>}
+              <div className="cell muted">{timeAgo(new Date(img.Created * 1000), zh)}</div>
               <div className="cell num">{formatBytes(img.Size)}</div>
               <div className="row-actions">
-                <ConfirmButton label="Delete image" onConfirm={() => remove(() => api.removeImage(distro, img.Id))} />
+                <ConfirmButton label={t("Delete image")} onConfirm={() => remove(() => api.removeImage(distro, img.Id))} />
               </div>
             </div>
           );
@@ -193,6 +199,7 @@ export function Images({ distro, images, run, form, removing, remove }: {
 }
 
 export function Volumes(props: { distro: string; volumes: Volume[]; containers: Container[]; run: Run; removing: boolean }) {
+  const { t, zh } = useI18n();
   const { distro, volumes, containers, run, removing } = props;
   const [query, setQuery] = useState("");
   const sorted = matchingVolumes(volumes, containers, query);
@@ -205,18 +212,18 @@ export function Volumes(props: { distro: string; volumes: Volume[]; containers: 
     <div className="pane">
       <header className="toolbar resource-tools">
         <Check
-          label="Select all visible volumes"
+          label={t("Select all visible volumes")}
           disabled={removing || !sorted.length}
           checked={selection.all}
           partial={selection.some}
           onChange={selection.toggleAll}
         />
-        <h1>Volumes</h1>
+        <h1>{t("Volumes")}</h1>
         <span className="muted">
           {selection.selected.size > 0
-            ? `${selection.selected.size} of ${sorted.length} selected`
-            : query.trim() ? `${sorted.length} of ${volumes.length}`
-            : plural(volumes.length, "volume")}
+            ? zh ? `已选 ${selection.selected.size}/${sorted.length}` : `${selection.selected.size} of ${sorted.length} selected`
+            : query.trim() ? `${sorted.length}${zh ? "/" : " of "}${volumes.length}`
+            : zh ? `${volumes.length} 个数据卷` : plural(volumes.length, "volume")}
         </span>
         {filter}
         <BulkActions
@@ -229,8 +236,8 @@ export function Volumes(props: { distro: string; volumes: Volume[]; containers: 
             !query.trim() && <ConfirmTextButton
               key="prune"
               targets={sorted.map(({ volume }) => volume.Name)}
-              text="Remove unused"
-              confirmText="Delete all unused volumes and data"
+              text={t("Remove unused")}
+              confirmText={t("Delete all unused volumes and data")}
               disabled={volumes.length === 0}
               onConfirm={() => run(() => api.pruneVolumes(distro))}
             />
@@ -239,7 +246,7 @@ export function Volumes(props: { distro: string; volumes: Volume[]; containers: 
       </header>
       {disk.panel}
       <div className="scroll" ref={list} inert={removing}>
-        {volumes.length === 0 && <Empty title="No volumes" hint="Named volumes created by your containers appear here." />}
+        {volumes.length === 0 && <Empty title={t("No volumes")} hint={t("Named volumes created by your containers appear here.")} />}
         {volumes.length > 0 && empty}
         {sorted.map(({ volume: v, owner }) => {
           const ticked = selection.selected.has(v.Name);
@@ -249,15 +256,15 @@ export function Volumes(props: { distro: string; volumes: Volume[]; containers: 
               className={"row pick" + (ticked ? " selected" : "")}
               {...row(v.Name)}
             >
-              <Check label={`Select ${v.Name}`} checked={ticked} onChange={(shift) => selection.toggle(v.Name, shift)} />
+              <Check label={`${zh ? "选择" : "Select"} ${v.Name}`} checked={ticked} onChange={(shift) => selection.toggle(v.Name, shift)} />
               <div className="row-main">
                 <div className="row-title">{v.Name}</div>
                 <div className="row-sub">{owner ? `${owner} · ${v.Driver}` : v.Driver}</div>
               </div>
-              <div className="cell muted">{v.CreatedAt ? timeAgo(new Date(v.CreatedAt)) : ""}</div>
+              <div className="cell muted">{v.CreatedAt ? timeAgo(new Date(v.CreatedAt), zh) : ""}</div>
               {disk.sizes && <div className="cell num">{diskSize(size(v))}</div>}
               <div className="row-actions">
-                <ConfirmButton label="Delete volume" onConfirm={() => run(() => api.removeVolume(distro, v.Name))} />
+                <ConfirmButton label={t("Delete volume")} onConfirm={() => run(() => api.removeVolume(distro, v.Name))} />
               </div>
             </div>
           );

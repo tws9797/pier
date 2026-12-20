@@ -2,6 +2,19 @@
 
 [Download for Windows x64](https://github.com/tws9797/pier/releases/latest) · [中文指南](../README.zh-CN.md) · [Code signing policy](../README.md#code-signing-policy)
 
+## Choose a language and theme
+
+Open **Settings (设置)**, even if WSL is unavailable. **Language / 语言**
+defaults to the Windows display language. Chinese locales use Simplified
+Chinese, and other locales use English. Selecting **English** or **简体中文**
+changes the window and tray menu immediately. Docker names, commands,
+logs and raw JSON stay in their original form.
+
+**Theme (主题)** follows Windows app colors by default. Choose **Light**
+or **Dark** to override it. Pier remembers both preferences when you
+reopen the window. Select **System default (跟随系统)** on either control
+to restore automatic selection for that setting.
+
 ## Choose an engine
 
 1. Run `wsl --list --verbose` in PowerShell. Find the distribution where

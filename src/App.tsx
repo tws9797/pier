@@ -1,3 +1,5 @@
+import { useI18n } from "./i18n";
+import { displayError } from "./locale";
 import { Activity, useCallback, useEffect, useRef, useState } from "react";
 import * as api from "./api";
 import type { Container, Image, Status, Volume } from "./api";
@@ -5,7 +7,7 @@ import { Containers } from "./Containers";
 import type { ContainerView } from "./containerView";
 import { Images, Volumes } from "./Lists";
 import { usePullDraft } from "./Pull";
-import { Settings, Updates, type UpdateAction } from "./Settings";
+import { DisplaySettings, Settings, Updates, type UpdateAction } from "./Settings";
 import { EngineSetup } from "./EngineSetup";
 import { isActive, stopWarning } from "./engineStop";
 import { Empty, ErrorBoundary, Icon, WindowChrome } from "./ui";
@@ -35,6 +37,7 @@ function StopDialog({ request, cancel, confirm }: {
   cancel: () => void;
   confirm: () => void;
 }) {
+  const { t, zh } = useI18n();
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const el = dialog.current!;
@@ -51,17 +54,20 @@ function StopDialog({ request, cancel, confirm }: {
       // Keep Escape and other shortcuts out of the container pane behind the modal.
       onKeyDown={(event) => event.stopPropagation()}
     >
-      <h1 id="stop-title">{request.shutdown ? "Shut down" : "Stop Docker in"} {request.distro}?</h1>
+      <h1 id="stop-title">{zh
+        ? request.shutdown ? `关闭 ${request.distro} 吗？` : `停止 ${request.distro} 中的 Docker 吗？`
+        : `${request.shutdown ? "Shut down" : "Stop Docker in"} ${request.distro}?`}</h1>
       <p id="stop-warning">{request.warning}</p>
       <div>
-        <button className="btn" onClick={cancel}>Cancel</button>
-        <button className="btn danger" onClick={confirm}>{request.shutdown ? "Shut down distro" : "Stop Docker"}</button>
+        <button className="btn" onClick={cancel}>{t("Cancel")}</button>
+        <button className="btn danger" onClick={confirm}>{request.shutdown ? t("Shut down distro") : t("Stop Docker")}</button>
       </div>
     </dialog>
   );
 }
 
 export default function App() {
+  const { t, zh } = useI18n();
   const [view, setView] = useState<View>("containers");
   const [status, setStatus] = useState<Status | null>(null);
   const [loaded, setLoaded] = useState<Loaded>(NOTHING);
@@ -74,7 +80,7 @@ export default function App() {
   const [request, setRequest] = useState<StopRequest | null>(null);
   const jobs = useRef(new Map<string, number>());
   const [statusError, setStatusError] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | { distro: string; message: string } | null>(null);
 
   const distro = status?.distro ?? null;
   const form = usePullDraft(distro);
@@ -265,7 +271,7 @@ export default function App() {
       try {
         await action();
       } catch (e) {
-        setError(`${distro}: ${api.errorText(e)}`);
+        setError({ distro, message: api.errorText(e) });
       } finally {
         const left = counts.get(distro)! - 1;
         if (left) counts.set(distro, left);
@@ -329,7 +335,7 @@ export default function App() {
   const toggleEngine = async () => {
     if (!distro || busy) return;
     if (unresponsive) {
-      setRequest({ distro, shutdown: false, warning: "Docker is not responding. Stopping it may interrupt running containers." });
+      setRequest({ distro, shutdown: false, warning: t("Docker is not responding. Stopping it may interrupt running containers.") });
       return;
     }
     if (!up) return engineAction("starting", () => api.startEngine(distro));
@@ -347,7 +353,7 @@ export default function App() {
     }
     const rows = latest ? await Promise.race([api.listContainers(distro).catch(() => null), timeout]) : null;
     clearTimeout(timer);
-    const warning = stopWarning(latest, rows, jobs.current.has(distro));
+    const warning = stopWarning(latest, rows, jobs.current.has(distro), zh);
     if (distroNow.current === distro && upNow.current) {
       if (!warning) return stop(distro, false);
       setRequest({ distro, shutdown: false, warning });
@@ -357,7 +363,8 @@ export default function App() {
   const shutdownDistro = () => {
     if (distro && !busy) setRequest({
       distro, shutdown: true,
-      warning: `This stops every process in ${distro}, including Docker and any open shells. Unsaved work may be lost.`,
+      warning: zh ? `这将停止 ${distro} 中的所有进程，包括 Docker 和已打开的终端。未保存的工作可能会丢失。`
+        : `This stops every process in ${distro}, including Docker and any open shells. Unsaved work may be lost.`,
     });
   };
 
@@ -367,18 +374,19 @@ export default function App() {
     return () => clearTimeout(t);
   }, [error]);
 
+  const listName = (id: List) => t(id === "containers" ? "Containers" : id === "images" ? "Images" : "Volumes");
   const nav: { id: View; label: string; icon: string; count?: number }[] = [
-    { id: "containers", label: "Containers", icon: "box", count: containers.filter(isActive).length },
-    { id: "images", label: "Images", icon: "layers", count: images.length },
-    { id: "volumes", label: "Volumes", icon: "disk", count: volumes.length },
-    { id: "settings", label: "Settings", icon: "gear" },
+    { id: "containers", label: t("Containers"), icon: "box", count: containers.filter(isActive).length },
+    { id: "images", label: t("Images"), icon: "layers", count: images.length },
+    { id: "volumes", label: t("Volumes"), icon: "disk", count: volumes.length },
+    { id: "settings", label: t("Settings"), icon: "gear" },
   ];
 
   const engineLabel =
-    busy === "starting" ? "Starting…" : busy === "stopping" ? "Stopping…" : busy === "switching" ? "Switching…" :
-    busy === "checking" || busy === "refreshing" ? "Checking…" :
-    !status ? statusError ? "Unavailable" : "Checking…" : !distro ? "Setup needed" :
-    unresponsive ? "Unresponsive" : up ? "Running" : waking ? "Waking…" : "Stopped";
+    busy === "starting" ? t("Starting…") : busy === "stopping" ? t("Stopping…") : busy === "switching" ? t("Switching…") :
+    busy === "checking" || busy === "refreshing" ? t("Checking…") :
+    !status ? statusError ? t("Unavailable") : t("Checking…") : !distro ? t("Setup needed") :
+    unresponsive ? t("Unresponsive") : up ? t("Running") : waking ? t("Waking…") : t("Stopped");
   const picker = {
     busy: busy !== null || waking,
     refreshing: busy === "refreshing",
@@ -404,12 +412,12 @@ export default function App() {
         <div className="brand">Pier</div>
         <nav>
           {nav.map((n) => (
-            <button key={n.id} className={"nav-item" + (view === n.id ? " active" : "")} onClick={() => setView(n.id)}>
+            <button key={n.id} aria-current={view === n.id ? "page" : undefined} className={"nav-item" + (view === n.id ? " active" : "")} onClick={() => setView(n.id)}>
               <Icon name={n.icon} />
               <span>{n.label}</span>
               {up && n.id !== "settings" && current[n.id] && !current.errors[n.id] &&
                 <span className="count">{n.count}</span>}
-              {n.id === "settings" && update?.available && <span className="dot update" title="An update is available" />}
+              {n.id === "settings" && update?.available && <span className="dot update" title={t("An update is available")} />}
             </button>
           ))}
         </nav>
@@ -421,10 +429,10 @@ export default function App() {
             {up && status?.version && <span className="muted">v{status.version}</span>}
           </div>
           <div className="muted engine-distro" title={distro ?? undefined}>
-            {status ? distro ?? (status.distros.length ? "Choose a distro" : "No WSL 2 distro") : ""}
+            {status ? distro ?? (status.distros.length ? t("Choose a distro") : t("No WSL 2 distro")) : ""}
           </div>
           <button className="btn block" disabled={!status?.distro || busy !== null || waking || installing} onClick={() => toggleEngine()}>
-            {up || unresponsive ? "Stop engine" : "Start engine"}
+            {up || unresponsive ? t("Stop engine") : t("Start engine")}
           </button>
         </div>
       </aside>
@@ -442,7 +450,12 @@ export default function App() {
         )}
         <ErrorBoundary key={JSON.stringify([view, distro])}>
         {!status ? (
-          statusError ? setup : <Empty title="Checking WSL…" />
+          view === "settings" ? (
+            <div className="pane">
+              <header className="toolbar"><h1>{t("Settings")}</h1></header>
+              <div className="scroll settings"><DisplaySettings onError={setError} /></div>
+            </div>
+          ) : statusError ? setup : <Empty title={t("Checking WSL…")} />
         ) : view === "settings" ? (
           <Settings
             status={status}
@@ -460,17 +473,17 @@ export default function App() {
             onError={setError}
           />
         ) : waking ? (
-          <Empty title="Waking the Docker engine…" hint="Pier let it rest while nothing was running. It will be back in a few seconds." />
+          <Empty title={t("Waking the Docker engine…")} hint={t("Pier let it rest while nothing was running. It will be back in a few seconds.")} />
         ) : unresponsive && !current[view] ? (
-          <Empty title="Docker is not responding" hint="Pier will retry automatically." />
+          <Empty title={t("Docker is not responding")} hint={t("Pier will retry automatically.")} />
         ) : !up && !unresponsive ? (
           setup
         ) : !current[view] && current.errors[view] ? (
-          <Empty title={`Could not load ${view}`} hint={current.errors[view]}>
-            <button className="btn" onClick={() => refresh(view)}>Try again</button>
+          <Empty title={zh ? `无法加载${listName(view)}` : `Could not load ${view}`} hint={displayError(current.errors[view], zh)}>
+            <button className="btn" onClick={() => refresh(view)}>{t("Try again")}</button>
           </Empty>
         ) : !current[view] ? (
-          <Empty title={`Loading ${view}…`} />
+          <Empty title={zh ? `正在加载${listName(view)}…` : `Loading ${view}…`} />
         ) : view === "containers" ? null : view === "images" ? (
           <Images key={distro} distro={distro ?? ""} images={images} run={run} form={form} removing={removing} remove={remove} />
         ) : (
@@ -479,23 +492,24 @@ export default function App() {
         </ErrorBoundary>
       </main>
 
-      {installing && <div role="status" className="toast">Installing Pier {update?.available}… Pier will restart when ready.</div>}
+      {installing && <div role="status" className="toast">{zh ? `正在安装 Pier ${update?.available}，完成后会自动重启。` : `Installing Pier ${update?.available}… Pier will restart when ready.`}</div>}
       {request && request.distro === distro && (
         <StopDialog request={request} cancel={() => setRequest(null)} confirm={() => stop(request.distro, request.shutdown)} />
       )}
       {unresponsive && view !== "settings" && current[view] && !request && !error && !statusError && !installing && (
-        <div className="toast" role="alert">Docker is not responding. Showing the last known {view} while Pier retries.</div>
+        <div className="toast" role="alert">{zh ? `Docker 无响应。正在重试，暂时显示上次获取的${listName(view)}。` : `Docker is not responding. Showing the last known ${view} while Pier retries.`}</div>
       )}
       {!unresponsive && staleList && !error && !statusError && !installing && (
         <div className="toast" role="alert">
-          Showing the last known {staleList}. {current.errors[staleList]}{" "}
-          <button className="btn small" onClick={() => refresh(staleList)}>Try again</button>
+          {zh ? `当前显示上次获取的${listName(staleList)}。` : `Showing the last known ${staleList}. `}{displayError(current.errors[staleList] ?? "", zh)}{" "}
+          <button className="btn small" onClick={() => refresh(staleList)}>{t("Try again")}</button>
         </div>
       )}
       {!installing && (error || (status && statusError)) && (
         <div className="toast" role="alert" onClick={() => setError(null)}>
-          {error ?? <>Showing the last known WSL status. {statusError}{" "}
-            <button className="btn small" disabled={!!busy} onClick={refreshDistros}>Try again</button>
+          {error ? (typeof error === "string" ? displayError(error, zh)
+            : <>{error.distro} · {displayError(error.message, zh)}</>) : <>{t("Showing the last known WSL status.")} {displayError(statusError ?? "", zh)}{" "}
+            <button className="btn small" disabled={!!busy} onClick={refreshDistros}>{t("Try again")}</button>
           </>}
         </div>
       )}

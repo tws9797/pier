@@ -1,9 +1,9 @@
 import type { Container, Image, Volume } from "./api";
 
-export function matchingImages(images: Image[], query: string) {
+export function matchingImages(images: Image[], query: string, untagged = "<untagged>") {
   const q = query.trim().toLowerCase();
   return images.flatMap((image) => {
-    const tags = image.RepoTags?.length ? image.RepoTags : ["<untagged>"];
+    const tags = image.RepoTags?.length ? image.RepoTags : [untagged];
     const match = tags.find((tag) => tag.toLowerCase().includes(q));
     if (!match && !image.Id.toLowerCase().includes(q)) return [];
     return [{ image, tag: match ?? tags[0] }];

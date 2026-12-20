@@ -44,6 +44,11 @@ We recommend systemd so WSL can release an idle distro. Starting Pier
 at sign-in is **off by default**. Switching the Windows Docker context
 doesn't enable it.
 
+Pier follows the Windows display language and app theme by default.
+In **Settings (设置)**, use **Language / 语言** to switch between English
+and Simplified Chinese, or **Theme** to choose light or dark mode.
+The tray menu follows the language you choose.
+
 1. On Windows x64, run `wsl --list --verbose` in PowerShell. Choose a
    version 2 distribution that already has Docker Engine installed.
    Pier doesn't bundle a Linux distribution, Docker Engine or the Windows CLI.

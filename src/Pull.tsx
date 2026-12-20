@@ -1,3 +1,5 @@
+import { useI18n } from "./i18n";
+import { displayError, pullResult } from "./locale";
 import { useState, useSyncExternalStore } from "react";
 import * as api from "./api";
 import { formatBytes } from "./ui";
@@ -46,7 +48,7 @@ export function usePullDraft(distro: string | null) {
 export type PullForm = ReturnType<typeof usePullDraft>;
 
 /** Starts a pull. `run` shows the reason if it fails and reloads the lists either way. */
-function start(distro: string, image: string, run: Run, update: PullForm["update"]) {
+function start(distro: string, image: string, run: Run, update: PullForm["update"], zh: boolean) {
   if (running) return;
   // The backend hands back the means to cancel at once, before Docker or the
   // registry has answered. A Cancel pressed in the instant before that is
@@ -66,7 +68,7 @@ function start(distro: string, image: string, run: Run, update: PullForm["update
       if (cancelled || e === "Cancelled") update({ image });
       else {
         update({ image, error: api.errorText(e) });
-        throw `Could not pull ${image}: ${api.errorText(e)}`;
+        throw zh ? `无法拉取 ${image}。${displayError(api.errorText(e), zh)}` : `Could not pull ${image}: ${api.errorText(e)}`;
       }
     } finally {
       active = false;
@@ -75,10 +77,9 @@ function start(distro: string, image: string, run: Run, update: PullForm["update
   });
 }
 
-function describe(p: api.PullProgress | null) {
-  if (!p || p.layers === 0) return "Asking the registry…";
-  const layers = `${p.done} of ${p.layers} layers`;
-  return p.total > 0 ? `${layers}, ${formatBytes(p.received)} of ${formatBytes(p.total)}` : layers;
+function describe(p: api.PullProgress, zh: boolean) {
+  const layers = zh ? `已完成 ${p.done}/${p.layers} 层` : `${p.done} of ${p.layers} layers`;
+  return p.total > 0 ? `${layers} · ${formatBytes(p.received)} / ${formatBytes(p.total)}` : layers;
 }
 
 /**
@@ -86,6 +87,7 @@ function describe(p: api.PullProgress | null) {
  * the progress of the pull that is running.
  */
 export function PullBar({ distro, run, form }: { distro: string; run: Run; form: PullForm }) {
+  const { t, zh } = useI18n();
   const pull = useSyncExternalStore(watch, () => running);
   const { draft, update } = form;
   const image = draft?.image ?? "";
@@ -96,14 +98,16 @@ export function PullBar({ distro, run, form }: { distro: string; run: Run; form:
     return (
       <div className="pull">
         <div className="pull-text">
-          <span className="pull-name">Pulling {pull.image}</span>
-          <span className="muted">{pull.distro === distro ? describe(p) : `into ${pull.distro}`}</span>
+          <span className="pull-name">{zh ? "正在拉取" : "Pulling"} {pull.image}</span>
+          <span className="muted">{pull.distro === distro
+            ? p?.layers ? describe(p, zh) : t("Asking the registry…")
+            : zh ? `目标发行版 ${pull.distro}` : `into ${pull.distro}`}</span>
         </div>
         <div className="pull-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(share * 100)}>
           <div style={{ width: `${share * 100}%` }} />
         </div>
         <button className="btn small" onClick={pull.cancel}>
-          Cancel
+          {t("Cancel")}
         </button>
       </div>
     );
@@ -111,9 +115,9 @@ export function PullBar({ distro, run, form }: { distro: string; run: Run; form:
 
   if (draft?.result) return (
     <div className="pull" role="status">
-      <span className="pull-name" title={draft.result}>{draft.result}</span>
+      <span className="pull-name" title={draft.result}>{pullResult(draft.result, zh)}</span>
       <span className="spacer" />
-      <button className="btn small" onClick={() => update(null)}>Dismiss</button>
+      <button className="btn small" onClick={() => update(null)}>{t("Dismiss")}</button>
     </div>
   );
   return (
@@ -122,26 +126,26 @@ export function PullBar({ distro, run, form }: { distro: string; run: Run; form:
       className="pull"
       onSubmit={(e) => {
         e.preventDefault();
-        if (image.trim()) void start(distro, image.trim(), run, update);
+        if (image.trim()) void start(distro, image.trim(), run, update, zh);
       }}
     >
       <input
         autoFocus
         spellCheck={false}
-        placeholder="Image to pull, for example nginx:alpine"
-        aria-label="Image to pull"
+        placeholder={t("Image to pull, for example nginx:alpine")}
+        aria-label={t("Image to pull")}
         value={image}
         onChange={(e) => update({ image: e.target.value })}
         onKeyDown={(e) => e.key === "Escape" && update(null)}
       />
       <button className="btn small primary" disabled={!image.trim()}>
-        Pull
+        {t("Pull")}
       </button>
       <button type="button" className="btn small" onClick={() => update(null)}>
-        Close
+        {t("Close")}
       </button>
     </form>
-    {draft?.error && <div className="pull-error">{draft.error}</div>}
+    {draft?.error && <div className="pull-error">{displayError(draft.error, zh)}</div>}
     </>
   );
 }

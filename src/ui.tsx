@@ -1,17 +1,21 @@
+import { DisplayContext, useI18n } from "./i18n";
 import { Component, useEffect, useRef, useState, type ReactNode } from "react";
 
 /** Keeps a crash in one view from blanking the whole window. */
 export class ErrorBoundary extends Component<{ children: ReactNode }, { error: string | null }> {
+  static contextType = DisplayContext;
+  declare context: React.ContextType<typeof DisplayContext>;
   state = { error: null as string | null };
   static getDerivedStateFromError(e: unknown) {
     return { error: e instanceof Error ? e.message : String(e) };
   }
   render() {
     if (this.state.error === null) return this.props.children;
+    const { t } = this.context!;
     return (
-      <Empty title="This view hit an error" hint={this.state.error}>
+      <Empty title={t("This view hit an error")} hint={this.state.error}>
         <button className="btn" onClick={() => this.setState({ error: null })}>
-          Try again
+          {t("Try again")}
         </button>
       </Empty>
     );
@@ -187,26 +191,27 @@ export function WindowChrome(props: {
   onToggleMaximize: () => void;
   onClose: () => void;
 }) {
+  const { t } = useI18n();
   return (
     <>
       <div className="drag-strip" data-tauri-drag-region />
       {props.showControls && (
         <div className="window-controls">
-          <button title="Minimize" aria-label="Minimize" onClick={props.onMinimize}>
+          <button title={t("Minimize")} aria-label={t("Minimize")} onClick={props.onMinimize}>
             <svg {...caption} aria-hidden>
               <path d="M0 5.5h10" />
             </svg>
           </button>
           <button
-            title={props.maximized ? "Restore" : "Maximize"}
-            aria-label={props.maximized ? "Restore" : "Maximize"}
+            title={props.maximized ? t("Restore") : t("Maximize")}
+            aria-label={props.maximized ? t("Restore") : t("Maximize")}
             onClick={props.onToggleMaximize}
           >
             <svg {...caption} aria-hidden>
               {props.maximized ? <path d="M2.5 2.5v-2h7v7h-2M.5 2.5h7v7h-7z" /> : <path d="M.5.5h9v9h-9z" />}
             </svg>
           </button>
-          <button className="close" title="Close to tray" aria-label="Close" onClick={props.onClose}>
+          <button className="close" title={t("Close to tray")} aria-label={t("Close")} onClick={props.onClose}>
             <svg {...caption} aria-hidden>
               <path d="M0 0l10 10M10 0L0 10" />
             </svg>
@@ -262,12 +267,14 @@ export function ConfirmTextButton(props: {
 }
 
 /** A delete button that asks for a second click instead of a popup. */
-export function ConfirmButton({ label, onConfirm, disabled, confirm = "Confirm" }: {
+export function ConfirmButton({ label, onConfirm, disabled, confirm: confirmLabel }: {
   label: string;
   onConfirm: () => Promise<unknown>;
   disabled?: boolean;
   confirm?: string;
 }) {
+  const { t } = useI18n();
+  const confirm = confirmLabel ?? t("Confirm");
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -312,8 +319,14 @@ export function formatBytes(n: number) {
   return (n / 1e3).toFixed(0) + " kB";
 }
 
-export function timeAgo(date: Date) {
+export function timeAgo(date: Date, zh: boolean) {
   const s = (Date.now() - date.getTime()) / 1000;
+  if (zh) {
+    if (s < 3600) return Math.max(1, Math.round(s / 60)) + " 分钟前";
+    if (s < 86400) return Math.round(s / 3600) + " 小时前";
+    const days = Math.round(s / 86400);
+    return days < 60 ? days + " 天前" : Math.round(days / 30) + " 个月前";
+  }
   if (s < 3600) return Math.max(1, Math.round(s / 60)) + " min ago";
   if (s < 86400) return Math.round(s / 3600) + " h ago";
   const d = Math.round(s / 86400);

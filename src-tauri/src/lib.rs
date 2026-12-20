@@ -3,6 +3,7 @@ mod context;
 mod diagnostics;
 mod docker;
 mod engine;
+mod language;
 mod startup;
 mod tray;
 mod update;
@@ -10,6 +11,7 @@ mod wsl;
 mod wslconfig;
 
 use engine::Engine;
+use language::Language;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -31,6 +33,8 @@ struct Preferences {
     require_choice: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     auto_check_updates: bool,
+    #[serde(default, deserialize_with = "language::read", skip_serializing_if = "Language::is_system")]
+    language: Language,
 }
 
 impl Preferences {
@@ -76,6 +80,14 @@ impl AppState {
         *preferred = new;
         self.engine.select(name);
         *self.version.lock().unwrap() = None;
+        Ok(())
+    }
+
+    fn set_language(&self, language: Language) -> Result<(), String> {
+        let mut preferred = self.preferred.lock().unwrap();
+        let new = Preferences { language, ..preferred.clone() };
+        write_config(&self.config_path, &new, self.engine.keeps_running())?;
+        *preferred = new;
         Ok(())
     }
 
@@ -476,6 +488,31 @@ mod tests {
     }
 
     #[test]
+    fn language_does_not_reset_engine_settings_or_take_effect_if_saving_fails() {
+        for value in [json!(null), json!("fr"), json!(42)] {
+            let prefs: Preferences = serde_json::from_value(json!({"distro":"Ubuntu","language":value})).unwrap();
+            assert_eq!(prefs.language, Language::System);
+            assert_eq!(prefs.distro.as_deref(), Some("Ubuntu"));
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = state_with_a_window();
+        state.config_path = dir.path().join("config.json");
+        state.engine.set_keep_running(true);
+        state.set_language(Language::Zh).unwrap();
+        state.set_auto_check_updates(true).unwrap();
+        state.choose("Ubuntu".into(), &["Ubuntu".into()]).unwrap();
+        let saved: Value = serde_json::from_slice(&std::fs::read(&state.config_path).unwrap()).unwrap();
+        assert_eq!(saved, json!({"language":"zh","distro":"Ubuntu","keepRunning":true,"autoCheckUpdates":true}));
+        assert_eq!(serde_json::from_value::<Preferences>(saved).unwrap().language, Language::Zh);
+        state.set_language(Language::System).unwrap();
+        let saved: Value = serde_json::from_slice(&std::fs::read(&state.config_path).unwrap()).unwrap();
+        assert!(saved.get("language").is_none());
+        state.config_path.push("blocked");
+        assert!(state.set_language(Language::En).is_err());
+        assert_eq!(state.preferred.lock().unwrap().language, Language::System);
+    }
+
+    #[test]
     fn settings_are_written_and_a_failure_is_reported() {
         let dir = std::env::temp_dir().join(format!("pier-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -671,6 +708,13 @@ fn set_keep_running(state: State<'_, AppState>, keep: bool) -> Result<(), String
     write_config(&state.config_path, &preferred, keep)?;
     state.engine.set_keep_running(keep);
     Ok(())
+}
+
+#[tauri::command]
+fn set_language(app: AppHandle, state: State<'_, AppState>, language: Language) -> Result<Language, String> {
+    state.set_language(language)?;
+    tray::localize(&app);
+    Ok(language.resolved())
 }
 
 /// Only an explicit change in Settings registers Pier for Windows sign-in.
@@ -1427,8 +1471,10 @@ fn show_main(app: &AppHandle) {
     // request for a stream, so a request from an earlier window is never
     // taken for one of this window's (`AppState::keep`).
     let number = app.state::<AppState>().window_epoch.load(Ordering::Relaxed);
+    let language = app.state::<AppState>().preferred.lock().unwrap().language;
+    let locale = json!({ "preference": language, "resolved": language.resolved() });
     let built = tauri::WebviewWindowBuilder::from_config(app, config)
-        .map(|b| b.initialization_script(format!("window.__PIER_WINDOW__ = {number};")))
+        .map(|b| b.initialization_script(format!("window.__PIER_WINDOW__ = {number}; window.__PIER_LANGUAGE__ = {locale};")))
         .and_then(|b| b.build());
     match built {
         Ok(window) => {
@@ -1528,6 +1574,7 @@ pub fn run() {
             status,
             set_distro,
             set_keep_running,
+            set_language,
             set_auto_check_updates,
             set_start_on_login,
             engine_start,

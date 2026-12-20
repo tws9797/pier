@@ -1,3 +1,5 @@
+import { useI18n } from "./i18n";
+import { displayError } from "./locale";
 import { memo, useEffect, useMemo, useRef, useState, type PointerEvent, type RefObject } from "react";
 import { ansiReader, append, type Block } from "./ansi";
 import { logMatcher, rangesFor, searchable } from "./logSearch";
@@ -63,6 +65,7 @@ export function Logs(props: {
   /** The search box, while there is one: Ctrl+F goes to it. */
   findBox: RefObject<HTMLInputElement | null>;
 }) {
+  const { t, zh } = useI18n();
   const { distro, id, title, layout, onLayout, onClose, findBox } = props;
   const { dock } = layout;
   const root = useRef<HTMLDivElement>(null);
@@ -111,7 +114,7 @@ export function Logs(props: {
       await navigator.clipboard.writeText(logText(blocks, selected));
       setCopied(true);
     } catch {
-      setExportError("Could not copy logs. Select the text and press Ctrl+C.");
+      setExportError(t("Could not copy logs. Select the text and press Ctrl+C."));
     }
   };
 
@@ -346,7 +349,7 @@ export function Logs(props: {
     >
       <div
         className="logs-resize"
-        title="Drag to resize, double-click to reset"
+        title={t("Drag to resize, double-click to reset")}
         onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
         onPointerMove={resize}
         onLostPointerCapture={commitResize}
@@ -355,9 +358,9 @@ export function Logs(props: {
       <header className="logs-head">
         <span className="logs-title" title={title}>{title}</span>
         <span className="tabs" role="tablist">
-          {(["logs", "inspect"] as const).map((t) => (
-            <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "active" : ""} onClick={() => setTab(t)}>
-              {t === "logs" ? "Logs" : "Inspect"}
+          {(["logs", "inspect"] as const).map((tabId) => (
+            <button key={tabId} role="tab" aria-selected={tab === tabId} className={tab === tabId ? "active" : ""} onClick={() => setTab(tabId)}>
+              {tabId === "logs" ? t("Logs") : t("Inspect")}
             </button>
           ))}
         </span>
@@ -367,9 +370,9 @@ export function Logs(props: {
             <span className="logs-find">
               <input
                 ref={findBox}
-                placeholder="Find in logs"
-                title="Ctrl+F. Enter for the match before, Shift+Enter for the one after."
-                aria-label="Find in logs"
+                placeholder={t("Find in logs")}
+                title={t("Ctrl+F. Enter for the match before, Shift+Enter for the one after.")}
+                aria-label={t("Find in logs")}
                 spellCheck={false}
                 value={find}
                 onChange={(e) => setFind(e.target.value)}
@@ -384,44 +387,44 @@ export function Logs(props: {
                 }}
               />
               <span className="logs-found" aria-live="polite">
-                {!find ? "" : found.count === 0 ? "No match" : `${found.at + 1}/${found.count}`}
+                {!find ? "" : found.count === 0 ? t("No match") : `${found.at + 1}/${found.count}`}
               </span>
             </span>
           )}
           <span className="log-actions">
             <button className="icon-btn" disabled={!blocks.length}
-              title="Copy selection or all loaded logs" aria-label={copied ? "Copied" : "Copy logs"}
+              title={t("Copy selection or all loaded logs")} aria-label={copied ? t("Copied") : t("Copy logs")}
               onMouseDown={(event) => event.preventDefault()} onClick={copyLog}>
               <Icon name={copied ? "done" : "copy"} />
             </button>
-            <IconButton icon="save" label="Save loaded logs" disabled={!blocks.length} onClick={() => {
+            <IconButton icon="save" label={t("Save loaded logs")} disabled={!blocks.length} onClick={() => {
               setExportError("");
               try { downloadLog(title, logText(blocks)); }
               catch (e) { setExportError(api.errorText(e)); }
             }} />
             <button className="btn small" onClick={() => { setBlocks([]); setExportError(""); setCopied(false); }}>
-              Clear
+              {t("Clear")}
             </button>
           </span>
         </div>}
         <IconButton
           icon={dock === "bottom" ? "dock-right" : "dock-bottom"}
-          label={dock === "bottom" ? "Move to the side" : "Move to the bottom"}
+          label={dock === "bottom" ? t("Move to the side") : t("Move to the bottom")}
           onClick={() => onLayout({ ...layout, dock: dock === "bottom" ? "right" : "bottom" })}
         />
-        <IconButton icon="close" label="Close panel" onClick={onClose} />
+        <IconButton icon="close" label={t("Close panel")} onClick={onClose} />
       </header>
       {tab === "inspect" && <Inspect distro={distro} id={id} state={props.state} />}
       {tab === "logs" && exportError && (
         <div className="read-error" role="alert">
           <span>{exportError}</span>
-          <button className="btn small" onClick={() => setExportError("")}>Dismiss</button>
+          <button className="btn small" onClick={() => setExportError("")}>{t("Dismiss")}</button>
         </div>
       )}
       {tab === "logs" && error && (
         <div className="read-error" role="alert">
-          <span>{error}</span>
-          <button className="btn small" onClick={() => setRun((n) => n + 1)}>Retry logs</button>
+          <span>{displayError(error, zh)}</span>
+          <button className="btn small" onClick={() => setRun((n) => n + 1)}>{t("Retry logs")}</button>
         </div>
       )}
       <pre
@@ -435,7 +438,7 @@ export function Logs(props: {
           markSoon();
         }}
       >
-        {blocks.length === 0 ? (error ? null : "No output yet.") : blocks.map((block) => <LogBlock key={block.at} block={block} />)}
+        {blocks.length === 0 ? (error ? null : t("No output yet.")) : blocks.map((block) => <LogBlock key={block.at} block={block} />)}
       </pre>
     </div>
   );
