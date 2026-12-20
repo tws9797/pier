@@ -4,7 +4,8 @@ import { logMatcher, rangesFor, searchable } from "./logSearch";
 import * as api from "./api";
 import { Inspect } from "./Inspect";
 import type { Panel } from "./containerView";
-import { IconButton } from "./ui";
+import { Icon, IconButton } from "./ui";
+import { downloadLog, logText } from "./logExport";
 
 const MAX_CHARS = 400_000;
 
@@ -93,6 +94,26 @@ export function Logs(props: {
   const [error, setError] = useState<string | null>(null);
   const box = useRef<HTMLPreElement>(null);
   const stick = useRef(true);
+  const [copied, setCopied] = useState(false);
+  const [exportError, setExportError] = useState("");
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1800);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  const copyLog = async () => {
+    const selection = window.getSelection();
+    const range = selection?.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : null;
+    const selected = range && box.current?.contains(range.commonAncestorContainer)
+      ? range.cloneContents().textContent ?? undefined : undefined;
+    setExportError("");
+    try {
+      await navigator.clipboard.writeText(logText(blocks, selected));
+      setCopied(true);
+    } catch {
+      setExportError("Could not copy logs. Select the text and press Ctrl+C.");
+    }
+  };
 
   // The engine ends a log stream when the container stops, so follow again each time it starts.
   const [run, setRun] = useState(0);
@@ -341,36 +362,48 @@ export function Logs(props: {
           ))}
         </span>
         <span className="spacer" />
-        {tab === "logs" && canMark && (
-          <span className="logs-find">
-            <input
-              ref={findBox}
-              placeholder="Find in logs"
-              title="Ctrl+F. Enter for the match before, Shift+Enter for the one after."
-              aria-label="Find in logs"
-              spellCheck={false}
-              value={find}
-              onChange={(e) => setFind(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") step(e.shiftKey ? 1 : -1);
-                else if (e.key === "Escape") {
-                  // First the search goes, then the box is left; the pane stays.
-                  e.stopPropagation();
-                  if (find) setFind("");
-                  else box.current?.focus();
-                }
-              }}
-            />
-            <span className="logs-found" aria-live="polite">
-              {!find ? "" : found.count === 0 ? "No match" : `${found.at + 1}/${found.count}`}
+        {tab === "logs" && <div className="log-tools">
+          {canMark && (
+            <span className="logs-find">
+              <input
+                ref={findBox}
+                placeholder="Find in logs"
+                title="Ctrl+F. Enter for the match before, Shift+Enter for the one after."
+                aria-label="Find in logs"
+                spellCheck={false}
+                value={find}
+                onChange={(e) => setFind(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") step(e.shiftKey ? 1 : -1);
+                  else if (e.key === "Escape") {
+                    // First the search goes, then the box is left; the pane stays.
+                    e.stopPropagation();
+                    if (find) setFind("");
+                    else box.current?.focus();
+                  }
+                }}
+              />
+              <span className="logs-found" aria-live="polite">
+                {!find ? "" : found.count === 0 ? "No match" : `${found.at + 1}/${found.count}`}
+              </span>
             </span>
+          )}
+          <span className="log-actions">
+            <button className="icon-btn" disabled={!blocks.length}
+              title="Copy selection or all loaded logs" aria-label={copied ? "Copied" : "Copy logs"}
+              onMouseDown={(event) => event.preventDefault()} onClick={copyLog}>
+              <Icon name={copied ? "done" : "copy"} />
+            </button>
+            <IconButton icon="save" label="Save loaded logs" disabled={!blocks.length} onClick={() => {
+              setExportError("");
+              try { downloadLog(title, logText(blocks)); }
+              catch (e) { setExportError(api.errorText(e)); }
+            }} />
+            <button className="btn small" onClick={() => { setBlocks([]); setExportError(""); setCopied(false); }}>
+              Clear
+            </button>
           </span>
-        )}
-        {tab === "logs" && (
-          <button className="btn small" onClick={() => setBlocks([])}>
-            Clear
-          </button>
-        )}
+        </div>}
         <IconButton
           icon={dock === "bottom" ? "dock-right" : "dock-bottom"}
           label={dock === "bottom" ? "Move to the side" : "Move to the bottom"}
@@ -379,6 +412,12 @@ export function Logs(props: {
         <IconButton icon="close" label="Close panel" onClick={onClose} />
       </header>
       {tab === "inspect" && <Inspect distro={distro} id={id} state={props.state} />}
+      {tab === "logs" && exportError && (
+        <div className="read-error" role="alert">
+          <span>{exportError}</span>
+          <button className="btn small" onClick={() => setExportError("")}>Dismiss</button>
+        </div>
+      )}
       {tab === "logs" && error && (
         <div className="read-error" role="alert">
           <span>{error}</span>

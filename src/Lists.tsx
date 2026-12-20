@@ -1,4 +1,6 @@
+import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import * as api from "./api";
+import { matchingImages, matchingVolumes, moveRow } from "./resourceList";
 import type { Container, Image, Volume } from "./api";
 import { PullBar, usePulling, type PullForm } from "./Pull";
 import { Check, ConfirmButton, ConfirmTextButton, Empty, formatBytes, timeAgo, useSelection } from "./ui";
@@ -7,6 +9,64 @@ type Run = (action: () => Promise<unknown>) => Promise<void>;
 type Selection = ReturnType<typeof useSelection>;
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+function useFilteredList(ids: string[], query: string, change: (value: string) => void, noun: string) {
+  const input = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const tabStop = cursor && ids.includes(cursor) ? cursor : ids[0];
+  // Selection (including Shift and select-all) is scoped to visible rows.
+  const selection = useSelection(ids);
+  useEffect(() => {
+    const key = (e: globalThis.KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "f") return;
+      if (!input.current || input.current.closest("[inert]") || document.querySelector("dialog[open]")) return;
+      e.preventDefault();
+      input.current.focus();
+      input.current.select();
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, []);
+  const reset = () => { change(""); input.current?.focus(); };
+  const row = (id: string) => ({
+    tabIndex: tabStop === id ? 0 : -1,
+    onFocus: () => setCursor(id),
+    onClick: (e: MouseEvent<HTMLDivElement>) => {
+      e.currentTarget.focus();
+      selection.toggle(id, e.shiftKey);
+    },
+    onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => {
+      if (e.target !== e.currentTarget) return;
+      const to = moveRow(e.key, ids.indexOf(id), ids.length);
+      if (to !== null) {
+        e.preventDefault();
+        list.current?.querySelectorAll<HTMLElement>(".row")[to]?.focus();
+      } else if (e.key === " " || e.key === "Enter") {
+        e.preventDefault();
+        if (!e.repeat) selection.toggle(id, e.shiftKey);
+      } else if (e.key === "Escape") {
+        if (selection.selected.size) selection.clear();
+        else reset();
+      }
+    },
+  });
+  const filter = (
+    <input type="search" className="search" ref={input} value={query} spellCheck={false}
+      aria-label={`Filter ${noun}`} placeholder={`Filter ${noun}`} title="Ctrl+F to filter. Down arrow for the list."
+      onChange={(e) => change(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === "ArrowDown" || (e.key === "Escape" && !query)) {
+          e.preventDefault();
+          list.current?.querySelector<HTMLElement>(".row[tabindex='0']")?.focus();
+        } else if (e.key === "Escape") reset();
+      }} />
+  );
+  const empty = query.trim() && !ids.length && (
+    <Empty title={`No matching ${noun}`}><button className="btn" onClick={reset}>Clear filter</button></Empty>
+  );
+  return { selection, row, list, filter, empty };
+}
 
 /**
  * The right-hand side of a list toolbar: "Remove unused" normally, and the
@@ -48,20 +108,21 @@ function BulkActions(props: {
 export function Images({ distro, images, run, form, removing, remove }: {
   distro: string; images: Image[]; run: Run; form: PullForm; removing: boolean; remove: Run;
 }) {
-  const sorted = [...images].sort((a, b) => b.Created - a.Created);
+  const [query, setQuery] = useState("");
+  const sorted = matchingImages(images, query);
   const total = images.reduce((sum, i) => sum + i.Size, 0);
   const unused = images.filter((i) => i.Containers === 0).map((i) => i.Id);
-  const selection = useSelection(sorted.map((i) => i.Id));
+  const { selection, row, list, filter, empty } = useFilteredList(sorted.map(({ image }) => image.Id), query, setQuery, "images");
   // The strip is open while the user is typing a name, and for as long as a
   // pull runs, whichever page it was started from.
   const pulling = usePulling();
 
   return (
     <div className="pane">
-      <header className="toolbar">
+      <header className="toolbar resource-tools">
         <Check
-          label="Select all images"
-          disabled={removing || !images.length}
+          label="Select all visible images"
+          disabled={removing || !sorted.length}
           checked={selection.all}
           partial={selection.some}
           onChange={selection.toggleAll}
@@ -69,10 +130,11 @@ export function Images({ distro, images, run, form, removing, remove }: {
         <h1>Images</h1>
         <span className="muted">
           {selection.selected.size > 0
-            ? `${selection.selected.size} of ${images.length} selected`
+            ? `${selection.selected.size} of ${sorted.length} selected`
+            : query.trim() ? `${sorted.length} of ${images.length}`
             : `${plural(images.length, "image")}, ${formatBytes(total)}`}
         </span>
-        <span className="spacer" />
+        {filter}
         {!removing && !pulling && (!form.draft || form.draft.result) && (
           <button className="btn" onClick={() => form.update({ image: "" })}>
             Pull image
@@ -85,7 +147,7 @@ export function Images({ distro, images, run, form, removing, remove }: {
           remove={(id) => api.removeImage(distro, id)}
           run={remove}
           prune={
-            <ConfirmTextButton
+            !query.trim() && <ConfirmTextButton
               key="prune"
               targets={unused}
               text={`Remove unused${unused.length ? ` (${unused.length})` : ""}`}
@@ -97,16 +159,16 @@ export function Images({ distro, images, run, form, removing, remove }: {
         />
       </header>
       {(pulling || (!removing && form.draft)) && <PullBar distro={distro} run={run} form={form} />}
-      <div className="scroll" inert={removing}>
+      <div className="scroll" ref={list} inert={removing}>
         {images.length === 0 && <Empty title="No images" hint="Pulled and built images appear here." />}
-        {sorted.map((img) => {
-          const tag = img.RepoTags?.[0] ?? "<untagged>";
+        {images.length > 0 && empty}
+        {sorted.map(({ image: img, tag }) => {
           const ticked = selection.selected.has(img.Id);
           return (
             <div
               key={img.Id}
               className={"row pick" + (ticked ? " selected" : "")}
-              onClick={(e) => selection.toggle(img.Id, e.shiftKey)}
+              {...row(img.Id)}
             >
               <Check label={`Select ${tag}`} checked={ticked} onChange={(shift) => selection.toggle(img.Id, shift)} />
               <div className="row-main">
@@ -129,17 +191,16 @@ export function Images({ distro, images, run, form, removing, remove }: {
 
 export function Volumes(props: { distro: string; volumes: Volume[]; containers: Container[]; run: Run; removing: boolean }) {
   const { distro, volumes, containers, run, removing } = props;
-  const sorted = [...volumes].sort((a, b) => a.Name.localeCompare(b.Name));
-  // Compose names volumes "<project>_<volume>"; use that to hint at the owner.
-  const projects = new Set(containers.map((c) => c.Labels["com.docker.compose.project"]).filter(Boolean));
-  const selection = useSelection(sorted.map((v) => v.Name));
+  const [query, setQuery] = useState("");
+  const sorted = matchingVolumes(volumes, containers, query);
+  const { selection, row, list, filter, empty } = useFilteredList(sorted.map(({ volume }) => volume.Name), query, setQuery, "volumes");
 
   return (
     <div className="pane">
-      <header className="toolbar">
+      <header className="toolbar resource-tools">
         <Check
-          label="Select all volumes"
-          disabled={removing || !volumes.length}
+          label="Select all visible volumes"
+          disabled={removing || !sorted.length}
           checked={selection.all}
           partial={selection.some}
           onChange={selection.toggleAll}
@@ -147,10 +208,11 @@ export function Volumes(props: { distro: string; volumes: Volume[]; containers: 
         <h1>Volumes</h1>
         <span className="muted">
           {selection.selected.size > 0
-            ? `${selection.selected.size} of ${volumes.length} selected`
+            ? `${selection.selected.size} of ${sorted.length} selected`
+            : query.trim() ? `${sorted.length} of ${volumes.length}`
             : plural(volumes.length, "volume")}
         </span>
-        <span className="spacer" />
+        {filter}
         <BulkActions
           removing={removing}
           selection={selection}
@@ -158,9 +220,9 @@ export function Volumes(props: { distro: string; volumes: Volume[]; containers: 
           remove={(name) => api.removeVolume(distro, name)}
           run={run}
           prune={
-            <ConfirmTextButton
+            !query.trim() && <ConfirmTextButton
               key="prune"
-              targets={sorted.map((v) => v.Name)}
+              targets={sorted.map(({ volume }) => volume.Name)}
               text="Remove unused"
               confirmText="Delete all unused volumes and data"
               disabled={volumes.length === 0}
@@ -169,16 +231,16 @@ export function Volumes(props: { distro: string; volumes: Volume[]; containers: 
           }
         />
       </header>
-      <div className="scroll" inert={removing}>
+      <div className="scroll" ref={list} inert={removing}>
         {volumes.length === 0 && <Empty title="No volumes" hint="Named volumes created by your containers appear here." />}
-        {sorted.map((v) => {
-          const owner = v.Labels?.["com.docker.compose.project"] ?? [...projects].find((p) => v.Name.startsWith(p + "_"));
+        {volumes.length > 0 && empty}
+        {sorted.map(({ volume: v, owner }) => {
           const ticked = selection.selected.has(v.Name);
           return (
             <div
               key={v.Name}
               className={"row pick" + (ticked ? " selected" : "")}
-              onClick={(e) => selection.toggle(v.Name, e.shiftKey)}
+              {...row(v.Name)}
             >
               <Check label={`Select ${v.Name}`} checked={ticked} onChange={(shift) => selection.toggle(v.Name, shift)} />
               <div className="row-main">

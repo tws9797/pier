@@ -279,6 +279,18 @@ nav {
 .toolbar > .check, .toolbar > button, .logs-head > button {
   flex: none;
 }
+.resource-tools .search {
+  flex: 0 1 200px;
+  min-width: 88px;
+}
+.resource-tools h1 {
+  flex: none;
+}
+@media (max-width: 1000px) {
+  .desktop .resource-tools > .muted {
+    display: none;
+  }
+}
 @media (max-width: 960px) {
   .desktop .toolbar {
     gap: 6px;
@@ -797,8 +809,21 @@ button:disabled {
   outline: none;
   user-select: text;
 }
+.log-tools, .log-actions {
+  display: flex;
+  align-items: center;
+}
+.log-tools {
+  min-width: 0;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.log-actions {
+  gap: 3px;
+  flex: none;
+}
 /* A side pane can be as narrow as 280px. Keep the controls on screen. */
-@container (max-width: 560px) {
+@container (max-width: 690px) {
   .logs-head {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto auto auto;
@@ -812,18 +837,20 @@ button:disabled {
   .logs-head .tabs {
     margin: 0;
   }
-  .logs-find {
+  .log-tools {
     grid-row: 2;
-    grid-column: 1 / 4;
+    grid-column: 1 / -1;
   }
+  .logs-find { flex: 1; }
   .logs-find input {
     flex: 1;
     width: 0;
+    min-width: 0;
   }
-  .logs-head .btn {
-    grid-row: 2;
-    grid-column: 4;
-  }
+}
+@container (max-width: 350px) {
+  .logs-find .logs-found { width: auto; max-width: 60px; }
+  .log-actions { gap: 0; }
 }
 .logs-find input:focus {
   border-color: var(--accent);

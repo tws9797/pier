@@ -19,6 +19,9 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: s
 }
 
 const paths: Record<string, ReactNode> = {
+  copy: <><rect x="8" y="8" width="12" height="13" rx="2" /><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v10a1 1 0 0 0 1 1h1" /></>,
+  save: <path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5" />,
+  done: <path d="m4 12 5 5L20 6" />,
   play: <path d="M6 4l14 8-14 8z" />,
   stop: <rect x="5" y="5" width="14" height="14" rx="1.5" />,
   restart: <path d="M3 12a9 9 0 1 0 3-6.7M3 4v5h5" />,

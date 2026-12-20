@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { restoreView, selectContainer, type ContainerView } from "./containerView";
+import { moveRow } from "./resourceList";
 import * as api from "./api";
 import type { Container } from "./api";
 import { isActive as isUp } from "./engineStop";
@@ -129,11 +130,10 @@ export function Containers(props: {
     if (e.target !== e.currentTarget) return; // a button inside the row
     const rows = [...(e.currentTarget.closest(".scroll")?.querySelectorAll<HTMLElement>(".row") ?? [])];
     const at = rows.indexOf(e.currentTarget);
-    const to =
-      e.key === "ArrowDown" ? at + 1 : e.key === "ArrowUp" ? at - 1 : e.key === "Home" ? 0 : e.key === "End" ? rows.length - 1 : null;
+    const to = moveRow(e.key, at, rows.length);
     if (to !== null) {
       e.preventDefault();
-      rows[Math.max(0, Math.min(to, rows.length - 1))]?.focus();
+      rows[to]?.focus();
     } else if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       setSelected(selected === id ? null : id);
