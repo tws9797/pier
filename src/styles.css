@@ -286,6 +286,31 @@ nav {
 .resource-tools h1 {
   flex: none;
 }
+.disk {
+  padding: 8px 20px;
+  font-size: 12px;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.disk-head, .disk-head label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.disk-head label {
+  gap: 4px;
+  cursor: pointer;
+}
+.disk table {
+  margin-top: 6px;
+  width: 100%;
+  border-collapse: collapse;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.disk th { font-weight: 500; }
+.disk th:first-child { text-align: left; }
+.disk th, .disk td { padding: 2px 0; }
 @media (max-width: 1000px) {
   .desktop .resource-tools > .muted {
     display: none;

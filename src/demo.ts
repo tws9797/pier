@@ -132,6 +132,18 @@ export function docker(distro: string, method: string, path: string): Promise<un
   if (path.startsWith("/containers/json")) return wait(distro === ubuntu ? containers : []);
   if (path.startsWith("/images/json")) return wait(engine.images);
   if (path === "/volumes") return wait({ Volumes: distro === ubuntu ? volumes : [] });
+  if (path === "/system/df") {
+    const here = distro === ubuntu;
+    return wait({
+      LayersSize: engine.images.reduce((sum, image) => sum + image.Size, 0),
+      Images: engine.images.map(image => ({ ...image, SharedSize: 0 })),
+      Containers: here ? containers.map(c => ({ State: c.State, SizeRw: 15e6 })) : [],
+      Volumes: here ? volumes.map((v, i) => ({
+        Name: v.Name, UsageData: { Size: [1350e6, 12e6, 241e6, 38e6][i], RefCount: v.Name === "mailer-uploads" ? 0 : 1 },
+      })) : [],
+      BuildCache: here ? [{ Size: 480e6, Shared: false, InUse: false }] : [],
+    });
+  }
   // Pruning takes a while on a real engine; keep that visible in the demo.
   if (path.startsWith("/images/prune")) {
     return new Promise((r) => setTimeout(r, 1500)).then(() => {

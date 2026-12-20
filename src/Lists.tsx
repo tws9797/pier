@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import * as api from "./api";
+import { diskSize, useDiskUsage } from "./UsagePanel";
 import { matchingImages, matchingVolumes, moveRow } from "./resourceList";
 import type { Container, Image, Volume } from "./api";
 import { PullBar, usePulling, type PullForm } from "./Pull";
@@ -110,7 +111,8 @@ export function Images({ distro, images, run, form, removing, remove }: {
 }) {
   const [query, setQuery] = useState("");
   const sorted = matchingImages(images, query);
-  const total = images.reduce((sum, i) => sum + i.Size, 0);
+  const disk = useDiskUsage(distro);
+  if (disk.largest) sorted.sort((a, b) => b.image.Size - a.image.Size);
   const unused = images.filter((i) => i.Containers === 0).map((i) => i.Id);
   const { selection, row, list, filter, empty } = useFilteredList(sorted.map(({ image }) => image.Id), query, setQuery, "images");
   // The strip is open while the user is typing a name, and for as long as a
@@ -132,7 +134,7 @@ export function Images({ distro, images, run, form, removing, remove }: {
           {selection.selected.size > 0
             ? `${selection.selected.size} of ${sorted.length} selected`
             : query.trim() ? `${sorted.length} of ${images.length}`
-            : `${plural(images.length, "image")}, ${formatBytes(total)}`}
+            : plural(images.length, "image")}
         </span>
         {filter}
         {!removing && !pulling && (!form.draft || form.draft.result) && (
@@ -159,6 +161,7 @@ export function Images({ distro, images, run, form, removing, remove }: {
         />
       </header>
       {(pulling || (!removing && form.draft)) && <PullBar distro={distro} run={run} form={form} />}
+      {disk.panel}
       <div className="scroll" ref={list} inert={removing}>
         {images.length === 0 && <Empty title="No images" hint="Pulled and built images appear here." />}
         {images.length > 0 && empty}
@@ -193,6 +196,9 @@ export function Volumes(props: { distro: string; volumes: Volume[]; containers: 
   const { distro, volumes, containers, run, removing } = props;
   const [query, setQuery] = useState("");
   const sorted = matchingVolumes(volumes, containers, query);
+  const disk = useDiskUsage(distro);
+  const size = (v: Volume) => disk.sizes?.get(v.Name);
+  if (disk.largest) sorted.sort((a, b) => (size(b.volume) ?? -1) - (size(a.volume) ?? -1));
   const { selection, row, list, filter, empty } = useFilteredList(sorted.map(({ volume }) => volume.Name), query, setQuery, "volumes");
 
   return (
@@ -231,6 +237,7 @@ export function Volumes(props: { distro: string; volumes: Volume[]; containers: 
           }
         />
       </header>
+      {disk.panel}
       <div className="scroll" ref={list} inert={removing}>
         {volumes.length === 0 && <Empty title="No volumes" hint="Named volumes created by your containers appear here." />}
         {volumes.length > 0 && empty}
@@ -248,6 +255,7 @@ export function Volumes(props: { distro: string; volumes: Volume[]; containers: 
                 <div className="row-sub">{owner ? `${owner} · ${v.Driver}` : v.Driver}</div>
               </div>
               <div className="cell muted">{v.CreatedAt ? timeAgo(new Date(v.CreatedAt)) : ""}</div>
+              {disk.sizes && <div className="cell num">{diskSize(size(v))}</div>}
               <div className="row-actions">
                 <ConfirmButton label="Delete volume" onConfirm={() => run(() => api.removeVolume(distro, v.Name))} />
               </div>

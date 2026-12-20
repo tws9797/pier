@@ -472,9 +472,9 @@ export default function App() {
         ) : !current[view] ? (
           <Empty title={`Loading ${view}…`} />
         ) : view === "containers" ? null : view === "images" ? (
-          <Images distro={distro ?? ""} images={images} run={run} form={form} removing={removing} remove={remove} />
+          <Images key={distro} distro={distro ?? ""} images={images} run={run} form={form} removing={removing} remove={remove} />
         ) : (
-          <Volumes distro={distro ?? ""} volumes={volumes} containers={containers} run={remove} removing={removing} />
+          <Volumes key={distro} distro={distro ?? ""} volumes={volumes} containers={containers} run={remove} removing={removing} />
         )}
         </ErrorBoundary>
       </main>
