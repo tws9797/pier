@@ -97,8 +97,7 @@ cat /etc/os-release
 echo "PIER_BENCH init=$(cat /proc/1/comm) engine=$(docker version --format "{{.Server.Version}}") compose=$(docker compose version --short)"
 test "$(docker version --format "{{.Server.Version}}")" = 29.10.2
 docker compose version --short | grep -xE 'v?5\.8\.1'
-docker buildx version
-if command -v apk >/dev/null; then apk info -v docker-cli-buildx | grep '0\.39\.1-'; fi
+docker buildx version | grep -E ' v?0\.39\.1( |$)'
 docker import alpine.tar.gz pier-bench:local
 docker run --rm --network none pier-bench:local true
 sync
