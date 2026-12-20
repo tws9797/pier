@@ -1,5 +1,5 @@
 // Sample data so the UI can be worked on in a browser without Tauri or WSL.
-import type { Container, DockerContext, Image, Pull, PullProgress, Status, UpdateInfo, Volume, WslMemory } from "./api";
+import type { Container, DockerContext, Image, Pull, PullProgress, SetupProgress, Status, UpdateInfo, Volume, WslMemory } from "./api";
 
 const ubuntu = "Ubuntu-22.04";
 // Browser-only setup cases. The normal preview still opens on a populated engine.
@@ -64,6 +64,19 @@ let volumes: Volume[] = ["shop_mysql-data", "shop_redis-data", "blog_pgdata", "m
 
 const wait = <T>(v: T) => new Promise<T>((r) => setTimeout(() => r(v), 120));
 export const ok = () => wait(undefined);
+
+let progress: SetupProgress = { phase: "", running: false, error: null };
+export const setupProgress = () => Promise.resolve(progress);
+export async function createEngine() {
+  for (const phase of ["wsl", "download", "import", "packages", "verify"] as const) {
+    progress = { phase, running: true, error: null };
+    await new Promise(resolve => setTimeout(resolve, 700));
+  }
+  selected = "pier-engine";
+  discovered = true;
+  engines.set(selected, { up: true, running: true, images: [] });
+  progress = { phase: "ready", running: false, error: null };
+}
 
 export const status = (rescan = false): Promise<Status> => {
   if (rescan && failures.delete("status")) return Promise.reject("Could not refresh the WSL distro list.");

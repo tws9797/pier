@@ -1,4 +1,5 @@
 import { useI18n } from "./i18n";
+import { SetupWizard } from "./SetupWizard";
 import { displayError } from "./locale";
 import * as api from "./api";
 
@@ -52,6 +53,10 @@ export function EngineSetup(props: Omit<PickerProps, "status"> & {
     try { await api.openInBrowser(url); }
     catch (e) { onError(api.errorText(e)); }
   };
+  if (!distro && !status?.missingDistro) {
+    return <SetupWizard status={status} busy={busy} failure={failure} onRefresh={onRefresh}
+      onSwitch={props.onSwitch} open={open} />;
+  }
   return (
     <div className="scroll setup">
       <section>

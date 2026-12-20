@@ -39,8 +39,8 @@ demand and export loaded logs as plain text. See the [guide](docs/guide.md).
 
 ## Get started
 
-Pier targets Windows 11 x64 with WSL 2 and an existing Docker Engine.
-We recommend systemd so WSL can release an idle distro. Starting Pier
+Pier targets Windows 11 x64 with WSL 2. Reuse a Docker Engine you already
+have or set up a dedicated one on first launch in rc.1. Starting Pier
 at sign-in is **off by default**. Switching the Windows Docker context
 doesn't enable it.
 
@@ -49,15 +49,12 @@ In **Settings (设置)**, use **Language / 语言** to switch between English
 and Simplified Chinese, or **Theme** to choose light or dark mode.
 The tray menu follows the language you choose.
 
-1. On Windows x64, run `wsl --list --verbose` in PowerShell. Choose a
-   version 2 distribution that already has Docker Engine installed.
-   Pier doesn't bundle a Linux distribution, Docker Engine or the Windows CLI.
-2. Download `Pier_<version>_x64-setup.exe` from
-   [GitHub Releases](https://github.com/tws9797/pier/releases/latest).
-   See the [signing policy](#code-signing-policy) before installing.
-3. On first launch Pier selects a single eligible distro automatically.
-   If you have several, choose one. Check the name in the sidebar and
-   choose **Start engine** if needed. Use **Refresh distros** after setup.
+1. Install the Windows x64 setup file. See the [signing policy](#code-signing-policy).
+2. Select an existing WSL 2 distro with Docker Engine, or choose **Set up
+   pier-engine** to download and verify Alpine Linux and install Docker Engine,
+   the Linux CLI and Compose. Windows may require administrator approval and a
+   restart to install WSL. Reopen Pier after restarting to continue.
+3. Check the name in the sidebar. Choose **Start engine** if needed.
 4. Open **Containers** and select a row to see its logs. If the list is
    empty, [try a public image](docs/guide.md#pull-your-first-image).
 

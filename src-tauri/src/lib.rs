@@ -5,6 +5,7 @@ mod display;
 mod docker;
 mod engine;
 mod language;
+mod provision;
 mod startup;
 mod tray;
 mod update;
@@ -49,6 +50,7 @@ impl Preferences {
 }
 
 struct AppState {
+    wizard: provision::Wizard,
     /// Engine state shared with the bridge, the event watcher and the idle monitor.
     engine: Arc<Engine>,
     version: Mutex<Option<String>>,
@@ -100,8 +102,8 @@ impl AppState {
         Ok(())
     }
 
-    /// On first run only a single eligible distro is unambiguous. Persist
-    /// even that choice so a later removal cannot silently retarget the CLI.
+    /// A fresh install waits for the wizard, even with just one distro.
+    /// A partly imported engine must never become the CLI target on a poll.
     fn reconcile(&self, installed: &[String]) -> Result<Option<String>, String> {
         let mut preferred = self.preferred.lock().unwrap();
         if preferred.require_choice {
@@ -115,11 +117,6 @@ impl AppState {
             preferred.require_choice = true;
             write_config(&self.config_path, &preferred, self.engine.keeps_running())?;
             return Ok(preferred.distro.clone());
-        }
-        if preferred.distro.is_none() && installed.len() == 1 {
-            let new = preferred.with_distro(&installed[0]);
-            write_config(&self.config_path, &new, self.engine.keeps_running())?;
-            *preferred = new;
         }
         self.engine.reconcile(preferred.distro.clone());
         Ok(None)
@@ -198,6 +195,7 @@ mod tests {
 
     fn state_with_a_window() -> AppState {
         AppState {
+            wizard: provision::Wizard::default(),
             engine: Arc::new(Engine::new(Some("test".into()))), // nothing here calls WSL
             version: Mutex::new(None),
             distros: tokio::sync::Mutex::new(None),
@@ -210,6 +208,76 @@ mod tests {
             product: "Pier".into(),
             updates: update::Cache::default(),
         }
+    }
+
+    fn first_launch(path: PathBuf) -> AppState {
+        let mut state = state_with_a_window();
+        state.config_path = path;
+        *state.preferred.lock().unwrap() = Preferences::default();
+        state.engine = Arc::new(Engine::new(None));
+        state
+    }
+
+    #[tokio::test]
+    async fn selected_engine_and_concurrent_choices_block_setup_before_any_download() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = first_launch(dir.path().join("config.json"));
+        let lock = state.wizard.lock().unwrap();
+        assert!(provision::setup(&state, dir.path()).await.is_err());
+        assert!(select_distro(&state, "Ubuntu".into()).await.is_err());
+        drop(lock);
+        state.choose("Ubuntu".into(), &["Ubuntu".into()]).unwrap();
+        let original = std::fs::read(&state.config_path).unwrap();
+        assert!(provision::setup(&state, dir.path()).await.is_err());
+        assert_eq!(std::fs::read(&state.config_path).unwrap(), original);
+        assert!(state.engine.require("Ubuntu").is_ok());
+    }
+
+    #[tokio::test]
+    #[cfg(windows)]
+    #[ignore = "requires a fresh GitHub-hosted Windows VM with no user distros"]
+    async fn real_first_run() {
+        assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+        assert_eq!(std::env::var("PIER_RUNNER").as_deref(), Ok("github-hosted"));
+        let root = PathBuf::from(std::env::var_os("RUNNER_TEMP").unwrap()).join("Pier wizard");
+        std::fs::create_dir(&root).unwrap();
+        let state = first_launch(root.join("config.json"));
+        let disk = root.join("engine");
+        let name = "pier-engine";
+        provision::setup(&state, &disk).await.unwrap();
+        assert_eq!(state.engine.distro().unwrap(), name);
+        let status = probe(&state, true, true).await.unwrap();
+        assert!(status.engine_running && !status.start_on_login && !status.auto_check_updates);
+        let output = wsl::run_root(name, "docker version --format '{{.Server.Version}}' && docker compose version").await.unwrap();
+        println!("Verified first run with real Docker and Compose: {output}");
+        let before = wsl::run_root(name, "docker info --format '{{.ID}}'").await.unwrap();
+        assert!(!before.is_empty());
+        state.engine.stop(name, false).await.unwrap();
+        state.engine.start(name).await.unwrap();
+        assert!(docker::ping(name).await);
+        println!("Verified managed engine stop and restart");
+
+        // A fresh Pier configuration must not claim someone else's existing
+        // registration. Selecting it explicitly must preserve the engine.
+        let reuse = first_launch(root.join("reuse.json"));
+        let status = probe(&reuse, true, false).await.unwrap();
+        assert!(status.distro.is_none() && !reuse.config_path.exists());
+        assert!(provision::setup(&reuse, &disk).await.unwrap_err().contains("already exists"));
+        assert!(!reuse.config_path.exists());
+        select_distro(&reuse, name.into()).await.unwrap();
+        assert!(probe(&reuse, true, true).await.unwrap().engine_running);
+        assert_eq!(wsl::run_root(name, "docker info --format '{{.ID}}'").await.unwrap(), before);
+        println!("Verified collision refusal, reuse and unchanged engine identity");
+        // Small local fixture for the Windows pipe suite, no registry pull.
+        wsl::run_root(name, r#"set -eu
+d=$(mktemp -d)
+mkdir "$d/bin" "$d/lib"
+cp -L /bin/busybox "$d/bin/"
+cp -L /lib/ld-musl-x86_64.so.1 "$d/lib/"
+for app in sh cat sleep; do ln -s busybox "$d/bin/$app"; done
+tar -C "$d" -cf - bin lib | docker import - pier-test:local
+docker run --rm --network none pier-test:local sh -c 'echo ready'"#).await.unwrap();
+        println!("Verified a real Linux container on the managed engine");
     }
 
     /// A task like a pull that waits for the registry: it never finishes by
@@ -442,13 +510,16 @@ mod tests {
     }
 
     #[test]
-    fn a_single_first_target_is_saved_and_failed_switches_leave_it_active() {
+    fn even_one_first_target_needs_consent_and_failed_switches_leave_it_active() {
         let dir = tempfile::tempdir().unwrap();
         let mut state = state_with_a_window();
         state.config_path = dir.path().join("config.json");
         *state.preferred.lock().unwrap() = Preferences::default();
         state.reconcile(&[]).unwrap();
         state.reconcile(&["Ubuntu".into()]).unwrap();
+        assert!(state.engine.target().is_err());
+        assert!(!state.config_path.exists());
+        state.choose("Ubuntu".into(), &["Ubuntu".into()]).unwrap();
         assert!(state.engine.require("Ubuntu").is_ok());
         assert!(state.config_path.is_file());
         state.config_path.push("blocked");
@@ -687,11 +758,23 @@ async fn probe(state: &AppState, rescan: bool, tray_check: bool) -> Result<Statu
 
 #[tauri::command]
 async fn set_distro(state: State<'_, AppState>, name: String) -> Result<(), String> {
+    select_distro(&state, name).await
+}
+
+async fn select_distro(state: &AppState, name: String) -> Result<(), String> {
+    let _choice = state.wizard.lock()?;
     let mut cached = state.distros.lock().await;
     let list = wsl::distros().await?;
     // Never deliver a command already waiting on discovery to a distro
     // that the user picks afterwards.
     state.engine.scan_finished();
+    // Keep the wizard available if the proposed first environment lacks Docker.
+    let first = state.preferred.lock().unwrap().distro.is_none();
+    if first && list.usable.contains(&name) {
+        tokio::time::timeout(Duration::from_secs(40),
+            wsl::run_root(&name, "command -v dockerd >/dev/null || { echo 'Docker Engine is not installed in this distro' >&2; exit 1; }"))
+            .await.map_err(|_| "Checking Docker took too long.")??;
+    }
     let result = state.choose(name, &list.usable);
     *cached = Some((Instant::now(), list));
     result
@@ -1030,6 +1113,8 @@ async fn update_check(app: AppHandle, state: State<'_, AppState>, fresh: bool) -
 /// the installer.
 #[tauri::command]
 async fn update_install(app: AppHandle, version: String) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let _choice = state.wizard.lock()?;
     update::install(&app, &version).await
 }
 
@@ -1525,6 +1610,7 @@ pub fn run() {
             let engine = Arc::new(Engine::new(None));
             engine.set_keep_running(config["keepRunning"].as_bool().unwrap_or(false));
             app.manage(AppState {
+                wizard: provision::Wizard::default(),
                 engine: engine.clone(),
                 version: Mutex::new(None),
                 distros: tokio::sync::Mutex::new(None),
@@ -1574,6 +1660,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             diagnostics::recent_sessions,
+            provision::create_engine,
+            provision::setup_progress,
             status,
             set_distro,
             set_keep_running,

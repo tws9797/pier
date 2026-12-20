@@ -53,7 +53,7 @@ fi"#;
 /// timeout, a cancelled request). Otherwise a start script that timed out
 /// would keep running behind a lock that has already been released, and
 /// collide with the stop or retry that follows.
-fn wsl() -> Command {
+pub(crate) fn wsl() -> Command {
     let mut cmd = Command::new(wsl_exe());
     cmd.kill_on_drop(true);
     cmd.env("WSL_UTF8", "1");
@@ -122,7 +122,7 @@ impl Drop for Session {
 /// Runs a command to its end and collects its output. If the caller stops
 /// waiting (a timeout), the command and its helpers are ended, like a
 /// `Session`.
-async fn output(cmd: &mut Command) -> std::io::Result<std::process::Output> {
+pub(crate) async fn output(cmd: &mut Command) -> std::io::Result<std::process::Output> {
     struct EndHelpers(Option<u32>);
     impl Drop for EndHelpers {
         fn drop(&mut self) {
@@ -353,7 +353,7 @@ fn spawn_relay(distro: &str, mode: &str) -> std::io::Result<Session> {
 }
 
 /// wsl.exe prints UTF-16LE unless WSL_UTF8 is honoured (older builds ignore it).
-fn decode(bytes: &[u8]) -> String {
+pub(crate) fn decode(bytes: &[u8]) -> String {
     let looks_utf16 = bytes.starts_with(&[0xff, 0xfe])
         || (bytes.len() >= 2 && bytes.len() % 2 == 0 && bytes.iter().skip(1).step_by(2).take(64).any(|b| *b == 0));
     if looks_utf16 {
@@ -585,7 +585,8 @@ pub enum StartProbe {
 /// itself before Pier's own 60 s start budget (`Engine::start_timeout`) does.
 const START_ENGINE: &str = r#"command -v dockerd >/dev/null 2>&1 || { echo "Docker Engine is not installed in this distro" >&2; exit 1; }
 T=""; command -v timeout >/dev/null 2>&1 && T="timeout 45"
-if [ -d /run/systemd/system ]; then $T systemctl start docker
+if [ "$WSL_DISTRO_NAME" = pier-engine ] && [ -x /usr/local/sbin/pier-docker ]; then $T /usr/local/sbin/pier-docker start
+elif [ -d /run/systemd/system ]; then $T systemctl start docker
 else $T service docker start
 fi >&2
 rc=$?
@@ -616,7 +617,8 @@ fn start_probe(reply: &str) -> StartProbe {
     StartProbe::NeedsPing
 }
 
-pub const STOP_ENGINE: &str = r#"if [ -d /run/systemd/system ]; then systemctl stop docker.socket docker
+pub const STOP_ENGINE: &str = r#"if [ "$WSL_DISTRO_NAME" = pier-engine ] && [ -x /usr/local/sbin/pier-docker ]; then /usr/local/sbin/pier-docker stop
+elif [ -d /run/systemd/system ]; then systemctl stop docker.socket docker
 else service docker stop
 fi"#;
 

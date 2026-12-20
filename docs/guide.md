@@ -17,18 +17,33 @@ to restore automatic selection for that setting.
 
 ## Choose an engine
 
-1. Run `wsl --list --verbose` in PowerShell. Find the distribution where
-   you installed Docker Engine and check that **VERSION** is **2**.
-   If you need a distribution or an engine, see Microsoft's
-   [WSL setup](https://learn.microsoft.com/windows/wsl/install) and
-   Docker's [Engine installation guide](https://docs.docker.com/engine/install/).
-2. Install the Windows x64 setup file from the release page. On first
-   launch, Pier selects a single eligible WSL2 distribution automatically.
-   If there are several, choose one. You can change this later under
-   **Settings → WSL distro**. WSL 1 and Docker Desktop's own distributions
-   cannot be selected.
-3. Check the name at the bottom left. Select **Start engine** if needed.
-   The sidebar should show **Running** and a Docker version.
+Install Pier on Windows 11 x64. On first launch in rc.1, choose one of the following.
+
+- **Use an existing engine** checks the selected WSL 2 distro for Docker Engine.
+  This can start the distro. Pier does not install packages in it. If Docker
+  is missing, follow the [Engine guide](https://docs.docker.com/engine/install/)
+  or choose the separate environment. WSL 1 and Docker Desktop's internal
+  distributions are excluded.
+- **Set up pier-engine** downloads a verified Alpine root filesystem and
+  installs the Alpine packages for Docker Engine, CLI and Compose in a new
+  WSL 2 distro. Allow network access to Microsoft's WSL installer and Alpine's
+  mirrors. If [WSL](https://learn.microsoft.com/windows/wsl/install) is missing,
+  approve the Windows administrator prompt. You may need to enable hardware
+  virtualization and restart Windows. Reopen Pier and continue setup.
+  Pier does not reboot your computer or register a login task.
+
+Once the sidebar shows **Running**, try `wsl -d pier-engine -- docker ps` for
+the dedicated engine. Windows CLI installation and context selection remain
+separate. You can change the target in **Settings → WSL distro**.
+
+If a package download fails, retry setup. Pier checks the WSL registration
+and disk path before resuming. It leaves existing installations and data
+alone on a name conflict. Reuse a working `pier-engine` after reinstalling
+Pier. The disk under `%LOCALAPPDATA%\dev.pier.engine\wsl` survives uninstall.
+Back up your data before any manual removal. Linux package maintenance
+is manual. For upgrades, stop workloads first and run
+`wsl -d pier-engine -u root -- apk upgrade --update-cache` and restart that
+engine. Distros may share network ports.
 
 Each distribution has its own containers, images and volumes. Switching
 distributions changes where Pier and clients connected to its pipe send

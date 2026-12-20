@@ -2827,6 +2827,7 @@ dependencies = [
  "hyper-util",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tauri",
  "tauri-build",
  "tauri-plugin-opener",
@@ -2836,6 +2837,7 @@ dependencies = [
  "tokio",
  "webview2-com",
  "windows-core",
+ "windows-registry",
  "windows-sys 0.61.2",
 ]
 

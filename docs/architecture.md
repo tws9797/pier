@@ -6,7 +6,12 @@ React UI   ── invoke ────────────► Rust core ─�
 docker.exe ── \\.\pipe\pier_docker ─────┘
 ```
 
-- `src-tauri/src/wsl.rs`: everything that calls `wsl.exe`: listing distros,
+- `src-tauri/src/provision.rs` and `provision.sh` handle first-run setup. The
+  target, Alpine URL and SHA-256 are fixed in the app. Only WSL installation
+  can request elevation. A pending installation can resume only when both
+  the WSL registration ID and disk directory match. Setup never unregisters
+  a distribution. Alpine runs a small Docker start/stop script under WSL init.
+- `src-tauri/src/wsl.rs`: listing distros,
   starting/stopping dockerd, the socket relay, the keep-alive process.
 - `src-tauri/src/docker.rs`: HTTP/1.1 client for the Docker Engine API that
   runs over the relay's stdin/stdout.

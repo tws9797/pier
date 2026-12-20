@@ -73,6 +73,10 @@ export const recentSessions = () => live ? invoke<Session[]>("recent_sessions") 
 const windowNumber = (window as unknown as { __PIER_WINDOW__?: number }).__PIER_WINDOW__ ?? 0;
 
 export const getStatus = (rescan = false) => (live ? invoke<Status>("status", { rescan }) : demo.status(rescan));
+export type SetupPhase = "" | "wsl" | "restart" | "download" | "import" | "packages" | "verify" | "ready";
+export interface SetupProgress { phase: SetupPhase; running: boolean; error: string | null }
+export const setupProgress = () => live ? invoke<SetupProgress>("setup_progress") : demo.setupProgress();
+export const createEngine = () => live ? invoke<void>("create_engine") : demo.createEngine();
 export const setDistro = (name: string) => (live ? invoke<void>("set_distro", { name }) : demo.setDistro(name));
 export const setStartOnLogin = (enabled: boolean) =>
   live ? invoke<void>("set_start_on_login", { enabled }) : demo.setStartOnLogin(enabled);

@@ -1036,6 +1036,22 @@ button:disabled {
   cursor: pointer;
 }
 .setup-help button:hover { text-decoration: underline; }
+.wizard section { width: min(100%, 570px); }
+.wizard h2 { margin: 0; font-size: 15px; }
+.setup-option {
+  margin-block: 12px;
+  padding: 16px;
+  background: var(--bg-side);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.setup-option p { margin: 6px 0 12px; }
+.setup-option .btn { max-width: 100%; height: auto; min-height: 28px; white-space: normal; }
+.setup-option .btn.primary { margin-top: 0; }
+.setup-option .distro-picker { margin-bottom: 8px; }
+.setup-option .distro-picker select { flex: 1 1 200px; }
+.setup-progress:not(:empty) { margin-top: 10px; }
+.wizard .setup-help { margin-top: 16px; padding-block: 10px 16px; }
 
 /* The page scrolls across the full width, so its scrollbar sits at the window
    edge; only the text column inside is kept narrow. */

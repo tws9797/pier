@@ -4,6 +4,13 @@
 
 ## Release candidate
 
+The rc.1 push workflow also runs the real first-run backend on a fresh
+GitHub-hosted Windows VM with WSL available and no configured distros.
+It creates a dedicated engine, exercises reuse and collision protection,
+and runs the Windows Docker CLI suite against a local image. Do not run
+`scripts/test-first-run.ps1` on a workstation. A clean Windows install
+without WSL still needs a manual check for elevation and restart.
+
 Features are frozen for 1.0.0-rc.1. Keep release candidates off the
 stable channel. Never mark one as latest or replace the stable update
 manifest. The local release script builds and signs a candidate without
