@@ -1,6 +1,7 @@
 //! One trial in scripts/compare-engines.ps1. Uses the real Windows pipe,
 //! Docker events socket, idle checks and WSL backend. No desktop is needed.
 use super::*;
+use http_body_util::BodyExt;
 use std::sync::Arc;
 use tokio::process::Command;
 use tokio::time::{sleep, timeout};
@@ -68,7 +69,7 @@ async fn measure() {
         return;
     }
 
-    let stream = docker::send(&distro, Method::GET, "/events", None)
+    let mut stream = docker::send(&distro, Method::GET, "/events", None)
         .await
         .unwrap();
     assert!(stream.response.status().is_success());
@@ -108,9 +109,41 @@ docker exec "$(docker ps -q)" wc -c /dev/shm/work"#,
     println!("PIER_BENCH {}", guest.replace('\n', " "));
     cli(&["stop", "-t", "1", &id]).await;
     cli(&["rm", &id]).await;
-    engine.container_event(&target, "die");
-    sleep(idle + Duration::from_millis(500)).await;
-    engine.idle_step(idle).await;
+    // Forward the real exit event, including a line split across frames.
+    timeout(Duration::from_secs(10), async {
+        let mut pending = Vec::new();
+        let body = stream.response.body_mut();
+        while let Some(Ok(frame)) = body.frame().await {
+            let Some(bytes) = frame.data_ref() else {
+                continue;
+            };
+            pending.extend_from_slice(bytes);
+            while let Some(n) = pending.iter().position(|&b| b == b'\n') {
+                let line = pending.drain(..=n).collect::<Vec<_>>();
+                let event: serde_json::Value = serde_json::from_slice(&line).unwrap();
+                if event["Action"] == "die" && event["Actor"]["ID"] == id {
+                    engine.container_event(&target, "die");
+                    return;
+                }
+            }
+        }
+        panic!("lost the Docker event stream");
+    })
+    .await
+    .expect("no exit event");
+    // A stale nonzero count first needs a recount. Use the normal monitor
+    // so it can confirm zero again at the idle deadline.
+    let began = Instant::now();
+    tokio::select! {
+        _ = engine.watch_selected(idle, Duration::from_secs(1)) => unreachable!(),
+        _ = sleep(Duration::from_secs(35)) => panic!("idle timeout: running={} connections={}", engine.running_now(), engine.connections()),
+        _ = async {
+            while !engine.is_asleep() || engine.holds(&distro) {
+                sleep(Duration::from_millis(50)).await;
+            }
+        } => {}
+    }
+    println!("PIER_BENCH idle_ms={}", began.elapsed().as_millis());
     assert!(engine.is_asleep() && !engine.holds(&distro));
     drop(stream);
     // Do not open any Linux session until the observation period ends.

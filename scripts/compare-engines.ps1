@@ -1,7 +1,7 @@
 #Requires -Version 7
 # Hosted-only A/B experiment. Both disks and every VM reset belong to
 # this job. Never run on a workstation or on a self-hosted runner.
-param([Parameter(Mandatory)][ValidateSet('prepare','measure')][string]$Stage)
+param([Parameter(Mandatory)][ValidateSet('prepare','first','second','cold')][string]$Stage)
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or $env:PIER_RUNNER -ne 'github-hosted' -or
     (Get-CimInstance Win32_OperatingSystem).ProductType -ne 3 -or
@@ -21,7 +21,7 @@ function Assert-BenchmarkVM {
             throw 'Unexpected WSL registration'
         }
     }
-    if ($Stage -eq 'measure' -and $entries.Count -ne 2) { throw 'Expected both benchmark disks' }
+    if ($Stage -ne 'prepare' -and $entries.Count -ne 2) { throw 'Expected both benchmark disks' }
 }
 function Reset-BenchmarkVM {
     Assert-BenchmarkVM
@@ -94,10 +94,9 @@ echo "PIER_BENCH root_used_kib=$(df -k / | awk 'END {print $3}')"
 
 Push-Location src-tauri
 try {
-    cargo test --lib --locked --no-run
-    if ($LASTEXITCODE) { throw 'Test build failed' }
     # Alternate the order. Two full lifecycle trials, three extra cold boots.
-    foreach ($round in 1..5) {
+    $rounds = switch ($Stage) { first { 1 } second { 2 } cold { 3..5 } }
+    foreach ($round in $rounds) {
         $order = if ($round % 2) { $names } else { $names[1], $names[0] }
         foreach ($name in $order) {
             Reset-BenchmarkVM

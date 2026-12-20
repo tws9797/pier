@@ -10,8 +10,19 @@ $seconds = if ($Phase -eq 'released') { 0,5,10,15,20,30,45,60,75,90,105,120 } el
 foreach ($second in $seconds) {
     $wait = $second * 1000 - $clock.ElapsedMilliseconds
     if ($wait -gt 0) { Start-Sleep -Milliseconds $wait }
-    $running = @(wsl.exe --list --running --quiet)
-    if ($LASTEXITCODE -or ($running | Where-Object { $_.Trim() -ne $env:PIER_BENCH_DISTRO })) {
+    # --list --running can fail on an empty list. Confirm both states
+    # explicitly on this English Windows image before counting a release.
+    $table = @(wsl.exe --list --verbose)
+    if ($LASTEXITCODE) { throw 'Could not list WSL distributions' }
+    $states = @{}
+    foreach ($line in $table) {
+        if ($line -match '^\s*\*?\s*(pier-engine|pier-debian-bench)\s+(Running|Stopped|Stopping)\s+2\s*$') {
+            $states[$Matches[1]] = $Matches[2]
+        }
+    }
+    if ($states.Count -ne 2) { throw "Unexpected WSL states: $table" }
+    $running = @($states.Keys | Where-Object { $states[$_] -ne 'Stopped' })
+    if ($running | Where-Object { $_ -ne $env:PIER_BENCH_DISTRO }) {
         throw 'Cannot isolate the current distro'
     }
     $vm = @(Get-Process -Name vmmemWSL,vmmem -ErrorAction SilentlyContinue)

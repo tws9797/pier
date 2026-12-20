@@ -185,8 +185,20 @@ jobs:
         run: ./scripts/compare-engines.ps1 prepare
       - run: npm ci
       - run: npm run build
-      - name: Compare five cold starts and two idle cycles per distro
+      - run: cargo test --lib --locked --no-run
+        working-directory: src-tauri
+      - name: Cold start, idle release and wake (Alpine then Debian)
         shell: pwsh
         env:
           PIER_RUNNER: ${{ runner.environment }}
-        run: ./scripts/compare-engines.ps1 measure
+        run: ./scripts/compare-engines.ps1 first
+      - name: Cold start, idle release and wake (Debian then Alpine)
+        shell: pwsh
+        env:
+          PIER_RUNNER: ${{ runner.environment }}
+        run: ./scripts/compare-engines.ps1 second
+      - name: Three more alternating cold starts per distro
+        shell: pwsh
+        env:
+          PIER_RUNNER: ${{ runner.environment }}
+        run: ./scripts/compare-engines.ps1 cold
