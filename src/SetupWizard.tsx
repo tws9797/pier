@@ -6,6 +6,7 @@ import { displayError } from "./locale";
 const steps = {
   "": ["", ""],
   wsl: ["Checking WSL 2…", "正在检查 WSL 2…"],
+  installWsl: ["Installing WSL. Approve the Windows prompt if asked.", "正在安装 WSL。若 Windows 请求授权，请确认。"],
   download: ["Downloading and verifying Alpine Linux…", "正在下载并校验 Alpine Linux…"],
   import: ["Creating the pier-engine disk…", "正在创建 pier-engine 磁盘…"],
   packages: ["Installing Docker Engine and Compose…", "正在安装 Docker Engine 和 Compose…"],

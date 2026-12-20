@@ -15,8 +15,6 @@ if ((Get-Process -Name pier -ErrorAction SilentlyContinue) -or
     throw 'A clean profile with no WSL distributions is required'
 }
 Write-Output 'Verified fresh Windows profile without Pier, login entry or Linux distributions'
-wsl.exe --version
-if ($LASTEXITCODE) { throw 'Expected WSL support on this runner' }
 docker.exe --version
 if ($LASTEXITCODE) { throw 'Windows Docker CLI required' }
 $context = docker.exe context show
@@ -25,6 +23,13 @@ Push-Location src-tauri
 try {
     cargo test --lib --locked tests::real_first_run -- --exact --ignored --nocapture
     if ($LASTEXITCODE) { throw 'First-run integration test failed' }
+    wsl.exe --version
+    if ($LASTEXITCODE) { throw 'WSL is unavailable after setup' }
+    $distros = @(wsl.exe -l -q)
+    if ($LASTEXITCODE -or $distros.Count -ne 1 -or $distros[0].Trim() -ne 'pier-engine') {
+        throw 'Expected only pier-engine, without an extra default distro'
+    }
+    Write-Output 'Verified WSL installation with pier-engine as the only distribution'
     $env:PIER_TEST_DISTRO = 'pier-engine'
     $env:PIER_TEST_IMAGE = 'pier-test:local'
     cargo test --lib --locked bridge::real_docker_bridge -- --exact --ignored --nocapture

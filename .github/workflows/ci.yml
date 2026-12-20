@@ -131,6 +131,29 @@ jobs:
       - run: npm run build
       - name: Provision and reuse pier-engine on a clean Windows VM
         shell: pwsh
+        timeout-minutes: 24
         env:
           PIER_RUNNER: ${{ runner.environment }}
-        run: ./scripts/test-first-run.ps1
+        run: |
+          # This hosted image comes with the WSL runtime. Remove the runtime
+          # only on this disposable machine, never in a workstation script.
+          if ($env:PIER_RUNNER -ne 'github-hosted' -or $env:GITHUB_ACTIONS -ne 'true' -or
+              (Get-CimInstance Win32_OperatingSystem).ProductType -ne 3 -or
+              (Get-Process -Name vmmemWSL -ErrorAction SilentlyContinue) -or
+              (Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' -ErrorAction SilentlyContinue |
+                  Where-Object { $_.GetValue('DistributionName') })) {
+              throw 'Expected an unused hosted Windows Server VM'
+          }
+          $env:WSL_UTF8 = '1'
+          $client = Join-Path $env:ProgramFiles 'WSL\wsl.exe'
+          if (Test-Path -LiteralPath $client) {
+              wsl.exe --version
+              wsl.exe --uninstall
+              if ($LASTEXITCODE) { throw "Could not remove preinstalled WSL package ($LASTEXITCODE)" }
+          }
+          if ((Test-Path -LiteralPath $client) -or (Get-AppxPackage MicrosoftCorporationII.WindowsSubsystemForLinux)) {
+              throw 'The WSL runtime is still installed'
+          }
+          Write-Output 'Verified no WSL MSI or Store runtime before first launch'
+          $env:PIER_TEST_INSTALL_WSL = '1'
+          ./scripts/test-first-run.ps1

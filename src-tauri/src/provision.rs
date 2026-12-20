@@ -76,13 +76,13 @@ fn system(tool: &str) -> Result<Command, String> {
     Ok(cmd)
 }
 
-async fn run(cmd: &mut Command, seconds: u64) -> Result<(), String> {
+async fn run(cmd: &mut Command, seconds: u64) -> Result<String, String> {
     let out = tokio::time::timeout(Duration::from_secs(seconds), wsl::output(cmd))
         .await
         .map_err(|_| "The operation timed out. Check the network and retry.")?
         .map_err(|e| e.to_string())?;
     if out.status.success() {
-        return Ok(());
+        return Ok(wsl::decode(&out.stdout));
     }
     let bytes = if out.stderr.is_empty() {
         &out.stdout
@@ -97,16 +97,31 @@ async fn run(cmd: &mut Command, seconds: u64) -> Result<(), String> {
     })
 }
 
-async fn ensure_wsl() -> Result<bool, String> {
-    if run(system("wsl.exe")?.arg("--version"), 15).await.is_ok() {
+fn has_version(output: &str) -> bool {
+    output.split_whitespace().any(|part| {
+        let mut components = part.split('.');
+        (0..3).all(|_| components.next().is_some_and(|n| n.parse::<u32>().is_ok()))
+    })
+}
+
+async fn ensure_wsl(wizard: &Wizard) -> Result<bool, String> {
+    if run(system("wsl.exe")?.arg("--version"), 15)
+        .await
+        .is_ok_and(|v| has_version(&v))
+    {
         return Ok(true);
     }
+    wizard.step("installWsl");
+    #[cfg(test)]
+    println!("Requesting WSL installation without a default distribution");
     // Only this fixed OS operation requests elevation. Import and Docker setup
     // must run under the signed-in account, even if another admin approves UAC.
     let script = r#"$ErrorActionPreference='Stop'
-$p = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\wsl.exe') -ArgumentList '--install --no-distribution' -Verb RunAs -WindowStyle Hidden -PassThru -Wait
-if ($p.ExitCode -notin 0,3010) { throw "WSL setup returned $($p.ExitCode)" }"#;
-    run(
+$p = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\wsl.exe') -ArgumentList '--install --no-distribution --web-download' -Verb RunAs -WindowStyle Hidden -PassThru
+$p.WaitForExit()
+if ($p.ExitCode -eq 3010) { Write-Output 'restart' }
+elseif ($p.ExitCode -ne 0) { throw "WSL setup returned $($p.ExitCode)" }"#;
+    let reply = run(
         system(r"WindowsPowerShell\v1.0\powershell.exe")?.args([
             "-NoProfile",
             "-NonInteractive",
@@ -116,7 +131,12 @@ if ($p.ExitCode -notin 0,3010) { throw "WSL setup returned $($p.ExitCode)" }"#;
         900,
     )
     .await?;
-    Ok(false)
+    if reply.trim() == "restart" {
+        return Ok(false);
+    }
+    Ok(run(system("wsl.exe")?.arg("--version"), 15)
+        .await
+        .is_ok_and(|v| has_version(&v)))
 }
 
 struct Registration {
@@ -250,7 +270,7 @@ async fn import(wizard: &Wizard, root: &Path) -> Result<(), String> {
 
 async fn prepare(state: &AppState, root: &Path) -> Result<(), String> {
     let wizard = &state.wizard;
-    if !ensure_wsl().await? {
+    if !ensure_wsl(wizard).await? {
         wizard.step("restart");
         return Ok(());
     }
@@ -320,5 +340,15 @@ mod tests {
     fn an_unexpected_rootfs_is_rejected_before_import() {
         assert!(verify_archive(b"not an Alpine release").is_err());
         assert!(verify_archive(&[]).is_err());
+    }
+
+    #[test]
+    fn distinguish_localized_wsl_versions_from_an_inbox_launcher_prompt() {
+        assert!(has_version("WSL 版本: 3.0.5.0\r\n"));
+        assert!(has_version("WSL version: 2.3.24.0"));
+        assert!(!has_version(
+            "Windows Subsystem for Linux must be updated. Run wsl --install."
+        ));
+        assert!(!has_version("WSL 2"));
     }
 }

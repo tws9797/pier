@@ -5,7 +5,8 @@
 ## Release candidate
 
 The rc.1 push workflow also runs the real first-run backend on a fresh
-GitHub-hosted Windows VM with WSL available and no configured distros.
+GitHub-hosted Windows Server VM with virtualization enabled and no configured
+distros. The workflow removes the preinstalled WSL runtime on that VM only.
 It creates a dedicated engine, exercises reuse and collision protection,
 and runs the Windows Docker CLI suite against a local image. Do not run
 `scripts/test-first-run.ps1` on a workstation. A clean Windows install

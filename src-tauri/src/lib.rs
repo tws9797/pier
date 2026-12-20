@@ -244,7 +244,14 @@ mod tests {
         let state = first_launch(root.join("config.json"));
         let disk = root.join("engine");
         let name = "pier-engine";
+        if std::env::var_os("PIER_TEST_INSTALL_WSL").is_some() {
+            assert!(!PathBuf::from(std::env::var_os("ProgramFiles").unwrap()).join(r"WSL\wsl.exe").exists());
+        }
         provision::setup(&state, &disk).await.unwrap();
+        if std::env::var_os("PIER_TEST_INSTALL_WSL").is_some() {
+            assert!(PathBuf::from(std::env::var_os("ProgramFiles").unwrap()).join(r"WSL\wsl.exe").is_file());
+            println!("Verified the missing WSL runtime was installed by first-run setup");
+        }
         assert_eq!(state.engine.distro().unwrap(), name);
         let status = probe(&state, true, true).await.unwrap();
         assert!(status.engine_running && !status.start_on_login && !status.auto_check_updates);
