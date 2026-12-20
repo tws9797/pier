@@ -35,6 +35,11 @@ Windows tray and uses the WSL environment you already have.
 
 ## Get started
 
+Pier targets Windows 11 x64 with WSL 2 and an existing Docker Engine.
+We recommend systemd so WSL can release an idle distro. Starting Pier
+at sign-in is **off by default**. Switching the Windows Docker context
+doesn't enable it.
+
 1. On Windows x64, run `wsl --list --verbose` in PowerShell. Choose a
    version 2 distribution that already has Docker Engine installed.
    Pier doesn't bundle a Linux distribution, Docker Engine or the Windows CLI.

@@ -97,7 +97,7 @@ async fn serve(engine: Arc<Engine>, name: &str) {
             }
         };
 
-        let Ok(distro) = engine.distro() else { continue };
+        let Some(distro) = engine.pipe_distro().await else { continue };
         let engine = engine.clone();
         tokio::spawn(async move {
             // A connected tool keeps the engine awake, and wakes it first if

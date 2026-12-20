@@ -80,6 +80,11 @@ changes. Finish or cancel active image pulls before installing a Pier update.
 
 ## Use the Windows Docker CLI
 
+Pier starts at Windows sign-in **only if you enable** **Settings → Start
+when I sign in to Windows**. This opens the tray and checks which engine is
+running. It doesn't start Docker. Switching the CLI context, connecting
+to Docker and checking for updates leave the sign-in preference alone.
+
 If you already have `docker.exe` on PATH, you can check the bridge from
 PowerShell for one command without changing the current context.
 
@@ -115,6 +120,7 @@ the previous context, or `default` if that context is gone.
 | --- | --- |
 | No WSL 2 distro found | Install a WSL2 distribution and choose **Refresh distros**. |
 | Could not check WSL | Run `wsl --list --verbose` in PowerShell. Once it works, choose **Try again**. |
+| Windows cannot find the `pier_docker` pipe | Open Pier, then check `docker context show` and the selected distro. If Docker is stopped, choose **Start engine**. Closing the window keeps the pipe available. **Quit** closes it. |
 | First command is slow after sleep | When the distro has stopped naturally, time `wsl -d <distro> -u root --exec true` in PowerShell. This starts the distro. If it also takes several seconds, check for a systemd user session warning and review `journalctl -b -u user@0.service` inside that distro. |
 | Unresponsive | Docker stopped answering status checks. Containers may still be working. Pier keeps the last lists read-only and retries automatically. Stopping the engine may interrupt those containers. |
 | Engine will not start | Check the distribution name, that Docker Engine is installed there, and that the local Docker socket is available. See [relay options](architecture.md). |

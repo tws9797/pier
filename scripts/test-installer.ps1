@@ -66,6 +66,14 @@ function Assert-PierInstalled([string]$Expected) {
     Write-Output "Verified installed Pier $Expected and its Windows registration"
 }
 
+function Assert-PierLoginDisabled([string]$Scenario) {
+    if ((Test-Path -LiteralPath $startup) -and
+        (Get-Item -LiteralPath $startup).GetValueNames() -contains 'Pier') {
+        throw "$Scenario enabled sign-in startup without consent"
+    }
+    Write-Output "Verified sign-in startup stays off after $Scenario"
+}
+
 function Uninstall-PierTestCopy {
     Invoke-PierSetup $uninstaller '/S'
     if ((Test-Path $exe) -or (Test-Path $apps) -or (Test-Path $uninstaller) -or
@@ -156,7 +164,9 @@ function Test-PierNetwork([string]$Scenario, [switch]$Control, [switch]$TrayOnly
 
 Invoke-PierSetup $candidate '/S /NS'
 Assert-PierInstalled $version
+Assert-PierLoginDisabled 'clean install'
 Test-PierNetwork 'Clean install'
+Assert-PierLoginDisabled 'first launch'
 Uninstall-PierTestCopy
 Invoke-PierSetup $previous '/S /NS'
 Assert-PierInstalled '0.1.12'
@@ -177,6 +187,9 @@ if ((Get-ItemPropertyValue $startup Pier) -ne $command -or
 Write-Output 'Verified settings, previous Docker context and start-up entry after upgrade'
 Test-PierNetwork 'Upgrade from 0.1.12'
 Test-PierNetwork 'Tray startup after upgrade' -TrayOnly
+if ((Get-ItemPropertyValue $startup Pier) -ne $command) {
+    throw 'Launch changed an existing sign-in preference'
+}
 # The app may now remember that the fixture distro is missing. Compare
 # uninstall with the state immediately before it, after these launches.
 if ((Get-Content -Raw -LiteralPath $config | ConvertFrom-Json).autoCheckUpdates) {
@@ -193,6 +206,7 @@ if ($env:GITHUB_REF -in 'refs/heads/test/0.3.0','refs/heads/test/1.0.0-rc.1') {
     $baseline = Join-Path $env:RUNNER_TEMP 'pier-0.2.0/src-tauri/target/candidate/Pier_0.2.0_x64-setup.exe'
     Invoke-PierSetup $baseline '/S /NS'
     Assert-PierInstalled '0.2.0'
+    Assert-PierLoginDisabled '0.2.0 baseline installation'
     # Exercise the other upgrade path, including an opt-in preference
     # and the safety prompt for a previously missing target.
     '{"distro":"Pier Test","keepRunning":true,"requireChoice":true,"autoCheckUpdates":true}' |
@@ -204,6 +218,7 @@ if ($env:GITHUB_REF -in 'refs/heads/test/0.3.0','refs/heads/test/1.0.0-rc.1') {
         throw 'Upgrade from 0.2.0 changed the selected distro, preferences or context record'
     }
     Write-Output 'Verified upgrade from 0.2.0 with opt-in and missing target preserved'
+    Assert-PierLoginDisabled 'upgrade with update checks enabled'
     Uninstall-PierTestCopy
 }
 
@@ -249,6 +264,7 @@ if ($env:GITHUB_REF -eq 'refs/heads/test/1.0.0-rc.1') {
             throw 'A second launch replaced the running session'
         }
         Write-Output 'Verified upgrade from 0.3.0, automatic restart, single instance and retained settings'
+        Assert-PierLoginDisabled 'upgrade, restart and second launch'
     } finally {
         if (!$app.HasExited) { $app.Kill($true); $app.WaitForExit() }
     }

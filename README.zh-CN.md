@@ -45,6 +45,12 @@ docker run --rm alpine:3.21 sh -c 'echo "Hello from Pier" && sleep 120'
 
 ## 从 Windows 连接 Docker
 
+推荐使用 Windows 11 x64、WSL 2 和已安装 Docker Engine 的发行版。建议启用 systemd，以便 WSL 在空闲时释放发行版。
+
+**默认不随 Windows 登录启动。** 选择 Pier 作为 Docker 上下文也不会开启自启动。只有你主动勾选 **Settings → Start when I sign in to Windows**，Pier 才会在登录时进入托盘。取消勾选即可关闭。
+
+如果重启后提示找不到 `pier_docker`，先打开 Pier，用 `docker context show` 核对当前上下文。若引擎显示已停止，确认发行版后点击 **Start engine**。关闭窗口会保留托盘和管道，选择 **Quit** 才会退出。
+
 如果 Windows 已有 `docker.exe`，可在 PowerShell 里只针对一次查询指定 Pier，保留当前 Docker 上下文。
 
 ```powershell

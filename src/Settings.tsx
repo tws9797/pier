@@ -215,6 +215,7 @@ export function Settings(props: {
   // answer is in, the command to copy is shown, which is always right.
   const [context, setContext] = useState<api.DockerContext | null>(null);
   const [switching, setSwitching] = useState(false);
+  const [savingStartup, setSavingStartup] = useState(false);
   useEffect(() => {
     let wanted = true;
     api.dockerContext().then((c) => wanted && setContext(c), () => {});
@@ -294,18 +295,21 @@ export function Settings(props: {
             <Check
               label="Start when I sign in to Windows"
               checked={status.startOnLogin}
-              onChange={() =>
+              disabled={savingStartup}
+              onChange={() => {
+                setSavingStartup(true);
                 api
                   .setStartOnLogin(!status.startOnLogin)
+                  .then(props.onChanged)
                   .catch((err) => props.onError(api.errorText(err)))
-                  .finally(props.onChanged)
-              }
+                  .finally(() => setSavingStartup(false));
+              }}
             />
             <span>Start when I sign in to Windows</span>
           </label>
           <p className="muted">
-            Starts in the tray, without this window, so docker commands work from the moment you sign in. Click the tray
-            icon to open the window.
+            Off by default. If enabled, Pier opens in the tray when you sign in. It checks for a running
+            engine without starting Docker. Choosing Pier for Windows Docker commands leaves this setting unchanged.
           </p>
         </section>
 

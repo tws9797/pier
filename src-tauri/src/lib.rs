@@ -546,12 +546,14 @@ async fn probe(state: &AppState, rescan: bool) -> Result<Status, String> {
             // pass a guessed empty list to reconcile. Invalidate the cache
             // so the next poll really retries a failed manual refresh.
             *cached = None;
-            let list = wsl::distros().await?;
+            let list = wsl::distros().await.inspect_err(|_| state.engine.scan_finished())?;
             *cached = Some((Instant::now(), list.clone()));
             list
         }
     };
-    let missing_distro = state.reconcile(&list.usable)?;
+    let selection = state.reconcile(&list.usable);
+    state.engine.scan_finished();
+    let missing_distro = selection?;
     let engine = &state.engine;
     // What is found below is about this target; if the engine is stopped or
     // another distro selected before the probe returns, it is not recorded.
@@ -648,6 +650,9 @@ async fn probe(state: &AppState, rescan: bool) -> Result<Status, String> {
 async fn set_distro(state: State<'_, AppState>, name: String) -> Result<(), String> {
     let mut cached = state.distros.lock().await;
     let list = wsl::distros().await?;
+    // Never deliver a command already waiting on discovery to a distro
+    // that the user picks afterwards.
+    state.engine.scan_finished();
     let result = state.choose(name, &list.usable);
     *cached = Some((Instant::now(), list));
     result
@@ -667,15 +672,13 @@ fn set_keep_running(state: State<'_, AppState>, keep: bool) -> Result<(), String
     Ok(())
 }
 
-/// `distro` is the one the window was showing when Start was pressed; the
-/// start is for that distro or it does not happen.
-/// Turns starting at sign-in on or off. On, the app starts in the tray with
-/// no window, so the pipe is there for docker commands from the first moment.
+/// Only an explicit change in Settings registers Pier for Windows sign-in.
 #[tauri::command]
 fn set_start_on_login(state: State<'_, AppState>, enabled: bool) -> Result<(), String> {
     startup::set(&state.product, enabled)
 }
 
+/// Start only the distro the window showed when Start was pressed.
 #[tauri::command]
 async fn engine_start(state: State<'_, AppState>, distro: String) -> Result<(), String> {
     state.engine.require(&distro)?;

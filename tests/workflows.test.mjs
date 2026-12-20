@@ -24,6 +24,19 @@ test("unknown engine activity needs confirmation", () => {
 const ubuntu = "Ubuntu-22.04";
 const debian = "Debian";
 const get = (distro, path) => demo.docker(distro, "GET", path);
+test("Windows sign-in is opt-in and independent of Docker and update preferences", async () => {
+  assert.equal((await demo.status()).startOnLogin, false);
+  await demo.setDockerContext(true);
+  await demo.setAutoCheckUpdates(true);
+  assert.equal((await demo.status()).startOnLogin, false);
+  await demo.setStartOnLogin(true);
+  await demo.setDockerContext(false);
+  await demo.setAutoCheckUpdates(false);
+  assert.equal((await demo.status()).startOnLogin, true);
+  await demo.setStartOnLogin(false);
+  assert.equal((await demo.status()).startOnLogin, false);
+});
+
 const images = (distro) => get(distro, "/images/json");
 
 test("a pull completes in the originating distro, even if the user switches away", async () => {

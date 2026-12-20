@@ -70,6 +70,8 @@ export function EngineSetup(props: Omit<PickerProps, "status"> & {
         <div className="setup-help">
           <h2>{hasChoices ? "Need help connecting?" : "Set up WSL and Docker"}</h2>
           <p>Run <code>wsl --list --verbose</code> in PowerShell. Check for version 2, install Docker Engine inside that distro, then {distro ? "try starting it again" : "refresh here"}.</p>
+          {distro && <p>If Windows cannot find <code>pier_docker</code>, open Pier and check{" "}
+            <code>docker context show</code>. Pier stays off at sign-in unless you enable it in Settings.</p>}
           <button onClick={() => open("https://learn.microsoft.com/windows/wsl/install")}>WSL setup guide ↗</button>
           <button onClick={() => open("https://docs.docker.com/engine/install/")}>Docker Engine guide ↗</button>
         </div>

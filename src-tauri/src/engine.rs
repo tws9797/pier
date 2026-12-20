@@ -49,6 +49,10 @@ fn idle_after() -> Duration {
 pub struct Engine {
     /// The WSL distro whose Docker Engine we manage.
     pub distro: Mutex<Option<String>>,
+    /// Epoch at the end of the first distro scan, including a failed scan.
+    /// A CLI client arriving before that scan may wait for it, but never
+    /// for a later selection that might point at a different engine.
+    first_scan: tokio::sync::watch::Sender<Option<u64>>,
     /// Keeps the distro from idling out while the engine is wanted.
     ///
     /// One per distro, and not tied to which distro is selected: a distro
@@ -216,6 +220,7 @@ impl Engine {
     fn with_backend(distro: Option<String>, backend: Backend) -> Self {
         Self {
             distro: Mutex::new(distro),
+            first_scan: tokio::sync::watch::Sender::new(None),
             keepalive: Mutex::new(HashMap::new()),
             background: Mutex::new(HashMap::new()),
             expected: AtomicBool::new(false),
@@ -248,6 +253,28 @@ impl Engine {
 
     pub fn distro(&self) -> Result<String, String> {
         self.distro.lock().unwrap().clone().ok_or_else(|| "No WSL distro selected".to_string())
+    }
+
+    /// Called while the distro scan and explicit selection are serialized.
+    pub fn scan_finished(&self) {
+        self.first_scan.send_if_modified(|epoch| {
+            if epoch.is_some() {
+                return false;
+            }
+            *epoch = Some(self.epoch.load(Ordering::Relaxed));
+            true
+        });
+    }
+
+    pub async fn pipe_distro(&self) -> Option<String> {
+        if let Ok(name) = self.distro() {
+            return Some(name);
+        }
+        let mut scan = self.first_scan.subscribe();
+        let ready = tokio::time::timeout(Duration::from_secs(3), scan.wait_for(Option::is_some)).await;
+        let epoch = (*ready.ok()?.ok()?)?;
+        let target = self.target().ok()?;
+        (target.epoch == epoch).then_some(target.distro)
     }
 
     /// Something needs the engine right now; restart the idle clock.
@@ -1142,6 +1169,51 @@ mod tests {
         });
         tokio::time::sleep(Duration::from_millis(20)).await;
         task
+    }
+
+    #[tokio::test]
+    async fn a_pipe_client_can_arrive_before_the_initial_distro_scan() {
+        let engine = Engine::new(None);
+        let waiting = engine.pipe_distro();
+        tokio::pin!(waiting);
+        tokio::select! {
+            biased;
+            result = &mut waiting => panic!("lost the first connection: {result:?}"),
+            _ = std::future::ready(()) => {}
+        }
+        engine.reconcile(Some("ubuntu".into()));
+        engine.scan_finished();
+        assert_eq!(waiting.await.as_deref(), Some("ubuntu"));
+        assert!(!engine.holds("ubuntu"));
+        assert!(!engine.expected.load(Ordering::Relaxed));
+    }
+
+    #[tokio::test]
+    async fn a_waiting_command_never_follows_a_later_distro_choice() {
+        for discovered in [None, Some("old".into())] {
+            let engine = Engine::new(None);
+            let waiting = engine.pipe_distro();
+            tokio::pin!(waiting);
+            tokio::select! {
+                biased;
+                _ = &mut waiting => panic!("expected a pending scan"),
+                _ = std::future::ready(()) => {}
+            }
+            engine.reconcile(discovered);
+            engine.scan_finished();
+            engine.select("other".into());
+            engine.scan_finished();
+            assert_eq!(waiting.await, None);
+            assert_eq!(engine.pipe_distro().await.as_deref(), Some("other"));
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_or_ambiguous_discovery_rejects_clients_without_waiting_again() {
+        let engine = Engine::new(None);
+        engine.scan_finished();
+        let reply = tokio::time::timeout(Duration::from_millis(100), engine.pipe_distro()).await;
+        assert_eq!(reply.unwrap(), None);
     }
 
     #[tokio::test]
