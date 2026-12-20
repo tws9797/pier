@@ -157,3 +157,36 @@ jobs:
           Write-Output 'Verified no WSL MSI or Store runtime before first launch'
           $env:PIER_TEST_INSTALL_WSL = '1'
           ./scripts/test-first-run.ps1
+
+  compare-engines:
+    # Expensive, opt-in comparison on its own disposable VM.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/test/1.0.0-rc.1' && contains(github.event.head_commit.message, '[engine-bench]')
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: src-tauri
+          save-if: 'false'
+      - name: Prepare Alpine and Debian slim on the same isolated host
+        shell: pwsh
+        env:
+          PIER_RUNNER: ${{ runner.environment }}
+        run: ./scripts/compare-engines.ps1 prepare
+      - run: npm ci
+      - run: npm run build
+      - name: Compare five cold starts and two idle cycles per distro
+        shell: pwsh
+        env:
+          PIER_RUNNER: ${{ runner.environment }}
+        run: ./scripts/compare-engines.ps1 measure

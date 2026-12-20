@@ -1127,6 +1127,9 @@ fn should_sleep(window_open: bool, connections: usize, running: usize, idle_for:
     !window_open && connections == 0 && running == 0 && idle_for >= idle_after
 }
 
+#[cfg(all(test, windows))]
+mod benchmark;
+
 #[cfg(test)]
 mod tests {
     use super::*;

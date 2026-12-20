@@ -1,0 +1,27 @@
+#Requires -Version 7
+# Observe the Windows side only. Listing distro state does not enter the guest.
+param([ValidateSet('ready','busy','released')][string]$Phase)
+$ErrorActionPreference = 'Stop'
+if (!$IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or $env:PIER_RUNNER -ne 'github-hosted') {
+    throw 'Requires an isolated hosted Windows VM'
+}
+$clock = [Diagnostics.Stopwatch]::StartNew()
+$seconds = if ($Phase -eq 'released') { 0,5,10,15,20,30,45,60,75,90,105,120 } else { 0,1,2 }
+foreach ($second in $seconds) {
+    $wait = $second * 1000 - $clock.ElapsedMilliseconds
+    if ($wait -gt 0) { Start-Sleep -Milliseconds $wait }
+    $running = @(wsl.exe --list --running --quiet)
+    if ($LASTEXITCODE -or ($running | Where-Object { $_.Trim() -ne $env:PIER_BENCH_DISTRO })) {
+        throw 'Cannot isolate the current distro'
+    }
+    $vm = @(Get-Process -Name vmmemWSL,vmmem -ErrorAction SilentlyContinue)
+    if ($vm.Count -gt 1) { throw 'Multiple memory consumers' }
+    $ws = 0
+    $cpu = 'NA'
+    if ($vm.Count) {
+        $ws = [math]::Round($vm[0].WorkingSet64 / 1KB)
+        if ($null -ne $vm[0].CPU) { $cpu = [math]::Round($vm[0].CPU * 1000) }
+    }
+    if ($Phase -ne 'released' -and (!$ws -or !$running.Count)) { throw 'No active WSL sample' }
+    "PIER_BENCH phase=$Phase sec=$second running=$($running.Count) vm=$($vm.Count) ws_kib=$ws cpu_ms=$cpu"
+}
