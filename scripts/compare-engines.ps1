@@ -110,15 +110,12 @@ echo "PIER_BENCH root_used_kib=$(df -k / | awk 'END {print $3}')"
 
 Push-Location src-tauri
 try {
-    if ($Stage -eq 'first') {
-        cargo test --lib --locked tests::real_alpine_upgrade -- --exact --ignored --nocapture
-        if ($LASTEXITCODE) { throw 'Legacy Alpine compatibility check failed' }
-    }
     # Alternate the order. Two full lifecycle trials, three extra cold boots.
     $rounds = switch ($Stage) { first { 1 } second { 2 } cold { 3..5 } }
     foreach ($round in $rounds) {
         $order = if ($round % 2) { $names } else { $names[1], $names[0] }
         foreach ($name in $order) {
+            Write-Output "Waiting for the test VM to exit before starting $name in round $round"
             Reset-BenchmarkVM
             $env:PIER_BENCH_DISTRO = $name
             $env:PIER_BENCH_ROUND = $round

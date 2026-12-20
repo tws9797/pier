@@ -187,17 +187,26 @@ jobs:
       - run: npm run build
       - run: cargo test --lib --locked --no-run
         working-directory: src-tauri
+      - name: Verify upgrade and reuse of the existing Alpine engine
+        working-directory: src-tauri
+        timeout-minutes: 3
+        env:
+          PIER_RUNNER: ${{ runner.environment }}
+        run: cargo test --lib --locked tests::real_alpine_upgrade -- --exact --ignored --nocapture
       - name: Cold start, idle release and wake (Alpine then Debian)
+        timeout-minutes: 9
         shell: pwsh
         env:
           PIER_RUNNER: ${{ runner.environment }}
         run: ./scripts/compare-engines.ps1 first
       - name: Cold start, idle release and wake (Debian then Alpine)
+        timeout-minutes: 9
         shell: pwsh
         env:
           PIER_RUNNER: ${{ runner.environment }}
         run: ./scripts/compare-engines.ps1 second
       - name: Three more alternating cold starts per distro
+        timeout-minutes: 6
         shell: pwsh
         env:
           PIER_RUNNER: ${{ runner.environment }}

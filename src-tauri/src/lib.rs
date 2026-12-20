@@ -320,17 +320,21 @@ docker run --rm --network none pier-test:local sh -c 'echo ready'"#).await.unwra
         assert_eq!(status.distro.as_deref(), Some(name));
         assert!(!state.config_path.exists());
         assert!(provision::setup(&state, dir.path()).await.unwrap_err().contains("already selected"));
+        println!("Verified the saved Alpine selection still blocks provisioning");
         state.engine.start(name).await.unwrap();
         let check = r#"set -e
 test -f /etc/alpine-release
 test -x /usr/local/sbin/pier-docker
 docker image inspect pier-bench:local --format '{{.Id}}'
 docker info --format '{{.ID}}'"#;
-        let before = wsl::run_root(name, check).await.unwrap();
+        let inspect = || tokio::time::timeout(Duration::from_secs(20), wsl::run_root(name, check));
+        let before = inspect().await.expect("Alpine did not answer after startup").unwrap();
+        assert_eq!(before.lines().count(), 2);
+        println!("Verified Alpine Docker and the original local image are available");
         let clean = first_launch(dir.path().join("reuse.json"));
         assert!(provision::setup(&clean, dir.path()).await.unwrap_err().contains("already exists"));
         select_distro(&clean, name.into()).await.unwrap();
-        assert_eq!(wsl::run_root(name, check).await.unwrap(), before);
+        assert_eq!(inspect().await.expect("Alpine did not answer after reuse").unwrap(), before);
         println!("Verified Alpine upgrade and reuse preserved the engine and image");
     }
 
