@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import * as api from "./api";
 import type { Status } from "./api";
 import { Check } from "./ui";
+import { WindowsCliSetup } from "./WindowsCliSetup";
 import { DistroPicker } from "./EngineSetup";
 import { usePulling } from "./Pull";
 import { exitSummary, needsAttention, type Session } from "./diagnostics";
@@ -245,9 +246,6 @@ export function Settings(props: {
 }) {
   const { t, zh } = useI18n();
   const { status } = props;
-  const [copied, setCopied] = useState(false);
-  // Asked once when the page opens: finding out runs docker.exe. Until the
-  // answer is in, the command to copy is shown, which is always right.
   const [context, setContext] = useState<api.DockerContext | null>(null);
   const [switching, setSwitching] = useState(false);
   const [savingStartup, setSavingStartup] = useState(false);
@@ -267,9 +265,6 @@ export function Settings(props: {
       .finally(() => setSwitching(false));
   };
   if (!status) return null;
-
-  const pipeUrl = "npipe://" + status.pipe.replace(/\\/g, "/");
-  const contextCommand = `docker context create pier --docker "host=${pipeUrl}"; docker context use pier`;
 
   return (
     <div className="pane">
@@ -291,9 +286,6 @@ export function Settings(props: {
           <p className="muted">
             {zh ? "Pier 运行时，PowerShell、docker.exe 和编辑器可通过 Windows 命名管道连接引擎。"
               : "While Pier is running, PowerShell, docker.exe and editors can connect to the engine through a named pipe. "}
-            {context?.cli === false
-              ? t("docker.exe was not found on PATH, and Pier does not include one. Install it (winget install Docker.DockerCLI), then run this:")
-              : ""}
             {context?.cli &&
               context.active &&
               (zh ? `Windows 的 docker 命令当前通过 Pier 运行。切换回去将恢复“${context.previous ?? "default"}”上下文。` : `docker commands on Windows go to Pier now. Switching back returns them to the "${context.previous ?? "default"}" context.`)}
@@ -303,26 +295,12 @@ export function Settings(props: {
                 ? (zh ? `Windows 的 docker 命令当前使用“${context.current}”上下文。` : `docker commands on Windows go to the "${context.current}" context now.`)
                 : t("docker commands on Windows do not go to Pier yet."))}
           </p>
-          {context?.cli ? (
+          {context?.cli && (
             <button className="btn" disabled={switching || (!context.active && !status.distro)} onClick={() => switchContext(!context.active)}>
               {context.active ? t("Stop using Pier for docker commands") : t("Use Pier for docker commands")}
             </button>
-          ) : (
-            <div className="code">
-              <code>{contextCommand}</code>
-              <button
-                className="btn small"
-                onClick={() =>
-                  navigator.clipboard.writeText(contextCommand).then(() => {
-                    setCopied(true);
-                    setTimeout(() => setCopied(false), 1500);
-                  }, () => onError(zh ? "复制失败，请手动复制命令。" : "Could not copy. Select the command and press Ctrl+C."))
-                }
-              >
-                {copied ? t("Copied") : t("Copy")}
-              </button>
-            </div>
           )}
+          <WindowsCliSetup disabled={switching || props.busy} onBusy={setSwitching} onReady={setContext} />
         </section>
 
         <section>

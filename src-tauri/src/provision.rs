@@ -20,6 +20,7 @@ pub struct Progress {
     phase: &'static str,
     running: bool,
     error: Option<String>,
+    resumable: bool,
 }
 
 #[derive(Default)]
@@ -38,20 +39,35 @@ impl Wizard {
             phase,
             running: true,
             error: None,
+            resumable: false,
         };
     }
 }
 
 #[tauri::command]
 pub fn setup_progress(state: tauri::State<'_, AppState>) -> Progress {
-    state.wizard.progress.lock().unwrap().clone()
+    let mut progress = state.wizard.progress.lock().unwrap().clone();
+    if !progress.running && state.preferred.lock().unwrap().distro.is_none() {
+        if let Ok(root) = engine_root() {
+            progress.resumable = match registration() {
+                Ok(Some(entry)) => pending(&root, &entry).is_some(),
+                Ok(None) => matches!(journal(&root), Ok(Some(Journal::Importing(_)))),
+                Err(_) => false,
+            };
+        }
+    }
+    progress
 }
 
 #[tauri::command]
 pub async fn create_engine(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    setup(&state, &engine_root()?).await
+}
+
+pub(super) fn engine_root() -> Result<PathBuf, String> {
     let local = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is unavailable")?;
     // Keep the disk outside both the NSIS directory and the app's removable settings.
-    setup(&state, &PathBuf::from(local).join("dev.pier.engine")).await
+    Ok(PathBuf::from(local).join("dev.pier.engine"))
 }
 
 pub(super) async fn setup(state: &AppState, root: &Path) -> Result<(), String> {
@@ -68,7 +84,7 @@ pub(super) async fn setup(state: &AppState, root: &Path) -> Result<(), String> {
     result
 }
 
-fn system(tool: &str) -> Result<Command, String> {
+pub(crate) fn system(tool: &str) -> Result<Command, String> {
     let dir = std::env::var_os("SystemRoot").ok_or("SystemRoot is unavailable")?;
     let mut cmd = Command::new(PathBuf::from(dir).join("System32").join(tool));
     #[cfg(windows)]
@@ -76,7 +92,7 @@ fn system(tool: &str) -> Result<Command, String> {
     Ok(cmd)
 }
 
-async fn run(cmd: &mut Command, seconds: u64) -> Result<String, String> {
+pub(crate) async fn run(cmd: &mut Command, seconds: u64) -> Result<String, String> {
     let out = tokio::time::timeout(Duration::from_secs(seconds), wsl::output(cmd))
         .await
         .map_err(|_| "The operation timed out. Check the network and retry.")?
@@ -117,7 +133,8 @@ async fn ensure_wsl(wizard: &Wizard) -> Result<bool, String> {
     // Only this fixed OS operation requests elevation. Import and Docker setup
     // must run under the signed-in account, even if another admin approves UAC.
     let script = r#"$ErrorActionPreference='Stop'
-$p = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\wsl.exe') -ArgumentList '--install --no-distribution --web-download' -Verb RunAs -WindowStyle Hidden -PassThru
+try { $p = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\wsl.exe') -ArgumentList '--install --no-distribution --web-download' -Verb RunAs -WindowStyle Hidden -PassThru }
+catch { if ($_.Exception.NativeErrorCode -eq 1223) { Write-Output 'cancelled'; exit 0 }; throw }
 $p.WaitForExit()
 if ($p.ExitCode -eq 3010) { Write-Output 'restart' }
 elseif ($p.ExitCode -ne 0) { throw "WSL setup returned $($p.ExitCode)" }"#;
@@ -131,6 +148,11 @@ elseif ($p.ExitCode -ne 0) { throw "WSL setup returned $($p.ExitCode)" }"#;
         900,
     )
     .await?;
+    if reply.trim() == "cancelled" {
+        return Err(
+            "WSL installation was cancelled. Retry when you are ready to approve it.".into(),
+        );
+    }
     if reply.trim() == "restart" {
         return Ok(false);
     }
@@ -188,31 +210,93 @@ enum Base {
     Alpine,
 }
 
-fn pending(root: &Path, entry: &Registration) -> Option<Base> {
-    let expected = std::fs::canonicalize(root.join("wsl")).ok()?;
-    if std::fs::canonicalize(&entry.path).ok()? != expected {
-        return None;
-    }
-    let marker = std::fs::read_to_string(root.join("pending")).ok()?;
-    // Previous builds wrote only the registration ID. Resume those imports
-    // with their original package manager, even across an app upgrade.
-    if marker == entry.id {
-        Some(Base::Alpine)
-    } else if marker.strip_prefix("debian-13:") == Some(entry.id.as_str()) {
-        Some(Base::Debian)
+// The unpredictable directory is chosen and committed BEFORE launching WSL.
+// A successful import can then be identified even if Pier never saw it exit.
+#[derive(Debug, PartialEq)]
+enum Journal {
+    Importing(String),
+    Registered(Base, String, Option<String>),
+}
+
+fn journal(root: &Path) -> Result<Option<Journal>, String> {
+    let value = match std::fs::read_to_string(root.join("pending")) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    let valid = |s: &str| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit());
+    Ok(Some(
+        match value.split(':').collect::<Vec<_>>().as_slice() {
+            ["importing", token] if valid(token) => Journal::Importing(token.to_string()),
+            ["debian-13", id, token] if valid(token) && !id.is_empty() => {
+                Journal::Registered(Base::Debian, id.to_string(), Some(token.to_string()))
+            }
+            // Keep the two original marker formats and disk paths readable.
+            ["debian-13", id] if !id.is_empty() => {
+                Journal::Registered(Base::Debian, id.to_string(), None)
+            }
+            [id] if !id.is_empty() => Journal::Registered(Base::Alpine, id.to_string(), None),
+            _ => return Err(CONFLICT.into()),
+        },
+    ))
+}
+
+fn record(root: &Path, value: &str, replace: bool) -> Result<(), String> {
+    use std::io::Write;
+    let mut tmp = tempfile::NamedTempFile::new_in(root).map_err(|e| e.to_string())?;
+    tmp.write_all(value.as_bytes())
+        .and_then(|_| tmp.as_file().sync_all())
+        .map_err(|e| e.to_string())?;
+    let path = root.join("pending");
+    if replace {
+        tmp.persist(path)
     } else {
-        None
+        tmp.persist_noclobber(path)
     }
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+fn matches_disk(root: &Path, token: Option<&str>, entry: &Registration) -> bool {
+    let disk = root.join(token.map_or_else(|| "wsl".into(), |t| format!("wsl-{t}")));
+    let Ok(expected) = disk.canonicalize() else {
+        return false;
+    };
+    // Refuse redirects (including a Windows junction to someone else's disk).
+    disk.is_dir()
+        && root.canonicalize().ok().as_deref() == expected.parent()
+        && disk.file_name() == expected.file_name()
+        && entry
+            .path
+            .canonicalize()
+            .is_ok_and(|actual| actual == expected)
+}
+
+fn pending(root: &Path, entry: &Registration) -> Option<Base> {
+    match journal(root).ok()?? {
+        Journal::Importing(t) if matches_disk(root, Some(&t), entry) => Some(Base::Debian),
+        Journal::Registered(base, id, token)
+            if id == entry.id && matches_disk(root, token.as_deref(), entry) =>
+        {
+            Some(base)
+        }
+        _ => None,
+    }
+}
+
+fn bind(root: &Path, entry: &Registration) -> Result<Base, String> {
+    let base = pending(root, entry).ok_or(CONFLICT)?;
+    if let Some(Journal::Importing(t)) = journal(root)? {
+        record(root, &format!("debian-13:{}:{t}", entry.id), true)?;
+    }
+    Ok(base)
 }
 
 pub(super) fn check_selection(name: &str) -> Result<(), String> {
     if !name.eq_ignore_ascii_case(NAME) {
         return Ok(());
     }
-    let Some(local) = std::env::var_os("LOCALAPPDATA") else {
-        return Ok(());
-    };
-    let root = PathBuf::from(local).join("dev.pier.engine");
+    let root = engine_root()?;
     if root.join("pending").exists()
         && registration()?.is_some_and(|entry| pending(&root, &entry).is_some())
     {
@@ -221,30 +305,21 @@ pub(super) fn check_selection(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn verify_archive(mut input: impl std::io::Read) -> Result<(), String> {
+fn verify_archive(mut input: impl std::io::Read, expected: &str) -> Result<(), String> {
     let mut digest = Sha256::new();
     std::io::copy(&mut input, &mut digest).map_err(|e| e.to_string())?;
-    if format!("{:x}", digest.finalize()) != SHA256 {
-        return Err("The Debian download did not match its expected SHA-256.".into());
+    if format!("{:x}", digest.finalize()) != expected {
+        return Err("The download did not match its expected SHA-256.".into());
     }
     Ok(())
 }
 
-async fn import(wizard: &Wizard, root: &Path) -> Result<Base, String> {
-    let disk = root.join("wsl");
-    let marker = root.join("pending");
-    if let Some(entry) = registration()? {
-        return pending(root, &entry).ok_or_else(|| CONFLICT.to_owned());
-    }
-    if marker.try_exists().map_err(|e| e.to_string())?
-        || disk.try_exists().map_err(|e| e.to_string())?
-    {
-        return Err(CONFLICT.into());
-    }
-
-    wizard.step("download");
-    let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let archive = temp.path().join("debian.tar.gz");
+pub(crate) async fn download(
+    url: &str,
+    expected: &str,
+    archive: &Path,
+    limit: u64,
+) -> Result<(), String> {
     run(
         system("curl.exe")?
             .args([
@@ -254,6 +329,9 @@ async fn import(wizard: &Wizard, root: &Path) -> Result<Base, String> {
                 "--show-error",
                 "--proto",
                 "=https",
+                "--proto-redir",
+                "=https",
+                "--location",
                 "--retry",
                 "2",
                 "--connect-timeout",
@@ -261,23 +339,69 @@ async fn import(wizard: &Wizard, root: &Path) -> Result<Base, String> {
                 "--max-time",
                 "240",
                 "--max-filesize",
-                "40000000",
-                ROOTFS,
+                &limit.to_string(),
+                url,
                 "--output",
             ])
-            .arg(&archive),
+            .arg(archive),
         760,
     )
     .await?;
-    verify_archive(std::fs::File::open(&archive).map_err(|e| e.to_string())?)?;
+    verify_archive(
+        std::fs::File::open(archive).map_err(|e| e.to_string())?,
+        expected,
+    )
+}
 
-    wizard.step("import");
-    std::fs::create_dir_all(root).map_err(|e| e.to_string())?;
-    // Never unregister, overwrite or reset a user's distro, even after a
-    // failed import. WSL rejects a name that raced us during the download.
-    if registration()?.is_some() || disk.exists() {
+#[cfg(windows)]
+fn check_space(root: &Path) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    let path: Vec<u16> = root.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut free = 0;
+    // The buffer is NUL-terminated and the only non-null output points to free.
+    if unsafe {
+        windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
+            path.as_ptr(),
+            &mut free,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    } == 0
+    {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    if free < 2 * 1024 * 1024 * 1024 {
+        return Err("Free at least 2 GiB on the pier-engine drive and retry.".into());
+    }
+    Ok(())
+}
+
+async fn import(wizard: &Wizard, root: &Path) -> Result<Base, String> {
+    if let Some(entry) = registration()? {
+        return bind(root, &entry);
+    }
+    let previous = journal(root)?;
+    if matches!(previous, Some(Journal::Registered(..)))
+        || root.join("wsl").try_exists().map_err(|e| e.to_string())?
+    {
         return Err(CONFLICT.into());
     }
+    std::fs::create_dir_all(root).map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    check_space(root)?;
+    wizard.step("download");
+    let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let archive = temp.path().join("debian.tar.gz");
+    download(ROOTFS, SHA256, &archive, 40_000_000).await?;
+
+    wizard.step("import");
+    // A failed, unregistered disk may contain data. Leave it untouched.
+    let token = uuid::Uuid::new_v4().simple().to_string();
+    let disk = root.join(format!("wsl-{token}"));
+    if registration()?.is_some() || journal(root)? != previous || disk.exists() {
+        return Err(CONFLICT.into());
+    }
+    record(root, &format!("importing:{token}"), previous.is_some())?;
     run(
         wsl::wsl()
             .args(["--import", NAME])
@@ -287,14 +411,13 @@ async fn import(wizard: &Wizard, root: &Path) -> Result<Base, String> {
         180,
     )
     .await?;
-    let entry = registration()?.ok_or(CONFLICT)?;
-    if std::fs::canonicalize(&disk).map_err(|_| CONFLICT)?
-        != std::fs::canonicalize(&entry.path).map_err(|_| CONFLICT)?
-    {
-        return Err(CONFLICT.into());
+    #[cfg(test)]
+    if std::env::var_os("PIER_TEST_INTERRUPT_IMPORT").is_some() {
+        assert_eq!(std::env::var("PIER_RUNNER").as_deref(), Ok("github-hosted"));
+        assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+        std::process::exit(86); // No destructors or finalization, like a killed installer.
     }
-    std::fs::write(marker, format!("debian-13:{}", entry.id)).map_err(|e| e.to_string())?;
-    Ok(Base::Debian)
+    bind(root, &registration()?.ok_or(CONFLICT)?)
 }
 
 async fn prepare(state: &AppState, root: &Path) -> Result<(), String> {
@@ -396,9 +519,55 @@ mod tests {
     }
 
     #[test]
+    fn interrupted_import_is_bound_once_and_rejects_a_replacement() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let token = "0123456789abcdef0123456789abcdef";
+        let disk = root.join(format!("wsl-{token}"));
+        let mut entry = Registration {
+            id: "original".into(),
+            path: root.into(),
+        };
+        record(root, &format!("importing:{token}"), false).unwrap();
+        assert!(record(root, "other", false).is_err());
+        assert!(bind(root, &entry).is_err());
+        entry.path = disk.clone();
+        assert!(bind(root, &entry).is_err());
+        std::fs::create_dir(disk).unwrap();
+        assert_eq!(bind(root, &entry).unwrap(), Base::Debian);
+        assert_eq!(
+            journal(root).unwrap(),
+            Some(Journal::Registered(
+                Base::Debian,
+                "original".into(),
+                Some(token.into())
+            ))
+        );
+        entry.id = "replaced".into();
+        assert!(bind(root, &entry).is_err());
+    }
+
+    #[test]
+    fn corrupt_or_path_like_tokens_cannot_select_an_import() {
+        let dir = tempfile::tempdir().unwrap();
+        for bad in [
+            "",
+            "importing:",
+            "importing:..",
+            "importing:abcdef",
+            "debian-13:id:../../foreign",
+            "debian-13:",
+            "unknown:id",
+        ] {
+            record(dir.path(), bad, true).unwrap();
+            assert!(journal(dir.path()).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn an_unexpected_rootfs_is_rejected_before_import() {
-        assert!(verify_archive(&b"not a Debian release"[..]).is_err());
-        assert!(verify_archive(&[][..]).is_err());
+        assert!(verify_archive(&b"not a Debian release"[..], SHA256).is_err());
+        assert!(verify_archive(&[][..], SHA256).is_err());
     }
 
     #[test]

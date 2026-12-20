@@ -61,7 +61,9 @@ docker run --rm alpine:3.21 sh -c 'echo "Hello from Pier" && sleep 120'
 
 已有 Alpine 环境保留原有引擎和数据，升级时不会迁移。新建的 Debian 环境按需启动 Docker，关闭窗口且没有运行中的容器和连接后，Pier 默认等待 5 分钟再释放连接。没有其他会话时，WSL 可以关闭发行版。其他发行版仍在使用 WSL 时，共享虚拟机可能继续运行。旧版 Alpine 环境可能需要手动停止 Docker 才能退出。
 
-引擎运行时，可以在 PowerShell 运行 `wsl -d pier-engine -- docker ps` 或 `wsl -d pier-engine -- docker compose version`。需要原生 Windows 命令时，请在设置里查看单独安装 Windows CLI 的说明。Linux 软件包需单独维护，参见[升级说明](docs/guide.md#choose-an-engine)。
+引擎运行时，可以在 PowerShell 运行 `wsl -d pier-engine -- docker ps` 或 `wsl -d pier-engine -- docker compose version`。首次向导和设置页都提供 **一键配置 Windows CLI**。点击后复用已有工具，按需下载并校验 Docker CLI、Compose 和 Buildx。新装的 CLI 会加入用户 PATH，在新开的 PowerShell 里运行 `docker --context pier ps` 即可。默认上下文保持不变。
+
+新建磁盘至少需要 2 GiB 剩余空间。安装中断后重新打开 Pier，点击 **继续配置 pier-engine**。导入成功的磁盘会先核对路径和注册信息。同名冲突时停止配置，未注册的残留磁盘会保留。Linux 软件包需单独维护，参见[升级说明](docs/guide.md#choose-an-engine)。
 
 **默认不随 Windows 登录启动。** 选择 Pier 作为 Docker 上下文也不会开启自启动。只有你主动勾选 **设置 → 登录 Windows 时启动 Pier**，Pier 才会在登录时进入托盘。取消勾选即可关闭。
 

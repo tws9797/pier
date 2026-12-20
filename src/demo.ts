@@ -312,7 +312,13 @@ export function pullImage(distro: string, image: string, onProgress: (p: PullPro
 }
 let pulling: { distro: string; cancel: () => void } | null = null;
 
-let context: DockerContext = { cli: true, current: "my-server", active: false, previous: null };
+let context: DockerContext = setup === "empty"
+  ? { cli: false, current: null, active: false, previous: null }
+  : { cli: true, current: "my-server", active: false, previous: null };
+export const setupWindowsCli = () => {
+  if (!context.cli) context = { ...context, cli: true, current: "default" };
+  return wait(context);
+};
 export const dockerContext = () => wait(context);
 export const setDockerContext = (pier: boolean) => {
   context = pier

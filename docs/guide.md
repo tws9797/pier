@@ -38,10 +38,13 @@ Once the sidebar shows **Running**, try `wsl -d pier-engine -- docker ps` for
 the dedicated engine. Windows CLI installation and context selection remain
 separate. You can change the target in **Settings → WSL distro**.
 
-If a package download fails, retry setup. Pier checks the WSL registration
-and disk path before resuming. It leaves existing installations and data
-alone on a name conflict. Reuse a working `pier-engine` after reinstalling
-Pier. The disk under `%LOCALAPPDATA%\dev.pier.engine\wsl` survives uninstall.
+Allow at least 2 GiB free for a new disk. If setup is interrupted, reopen
+Pier and choose **Resume pier-engine setup** or retry. Pier identifies the
+new import by its unique folder, then checks both the registration ID and
+folder on subsequent retries. A name conflict stops setup. A partial disk
+without a registration is left untouched and a retry uses a fresh folder.
+Reuse a working `pier-engine` after reinstalling Pier. The disk under
+`%LOCALAPPDATA%\dev.pier.engine` survives uninstall.
 Back up your data before any manual removal. Distros may share network ports.
 
 Existing Alpine installations keep their engine, images and volumes. Pier
@@ -158,6 +161,18 @@ Pier starts at Windows sign-in **only if you enable** **Settings → Start
 when I sign in to Windows**. This opens the tray and checks which engine is
 running. It doesn't start Docker. Switching the CLI context, connecting
 to Docker and checking for updates leave the sign-in preference alone.
+
+**Set up Windows CLI** in the wizard or Settings is optional. It reuses
+working tools and downloads missing components for Windows x64 from Docker
+and GitHub. Each download is verified with a pinned SHA-256. A new CLI
+goes into `%LOCALAPPDATA%\Programs\PierCLI` on your user PATH. Compose
+and Buildx go into `cli-plugins` under `DOCKER_CONFIG` or `%USERPROFILE%\.docker`.
+Retrying keeps files already installed. These tools remain after uninstall
+and are updated separately from Pier.
+
+Open a new PowerShell window after setup and run `docker --context pier ps`.
+This named context leaves the current default alone. If a context named
+`pier` points elsewhere, resolve the name conflict before retrying.
 
 If you already have `docker.exe` on PATH, you can check the bridge from
 PowerShell for one command without changing the current context.

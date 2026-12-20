@@ -54,10 +54,16 @@ The tray menu follows the language you choose.
    pier-engine** to download and verify Debian 13 slim and install systemd,
    Docker Engine, the Linux CLI, Buildx and Compose. Existing Alpine engines
    keep their data and original startup method. Windows may require approval and a
-   restart to install WSL. Reopen Pier after restarting to continue.
+   restart to install WSL. Allow 2 GiB free for a new disk. After an
+   interruption, reopen Pier and resume setup.
 3. Check the name in the sidebar. Choose **Start engine** if needed.
 4. Open **Containers** and select a row to see its logs. If the list is
    empty, [try a public image](docs/guide.md#pull-your-first-image).
+
+For PowerShell, choose **Set up Windows CLI** in the wizard or Settings.
+Pier reuses existing tools and downloads missing ones on demand. Open
+a new terminal and try `docker --context pier ps`. Your default context
+stays the same unless you explicitly switch it in Settings.
 
 Closing the window leaves Pier in the tray. To exit, use **Quit** in
 the tray menu. [Read the guide](docs/guide.md) for idle behavior, keyboard

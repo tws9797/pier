@@ -1,9 +1,7 @@
 //! Points the docker CLI on Windows at Pier's pipe.
 //!
 //! The CLI keeps named "contexts" and uses one of them by default. Pier adds
-//! one called `pier` and selects it, by running the CLI itself: it owns the
-//! files those contexts live in, and without the CLI there is nothing a
-//! context would be for.
+//! one called `pier` through the CLI itself. Selecting it is a separate opt-in.
 
 use serde::Serialize;
 use std::path::Path;
@@ -14,7 +12,7 @@ const NAME: &str = "pier";
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct State {
-    /// docker.exe was found on PATH.
+    /// docker.exe was found on PATH or in the per-user install directory.
     cli: bool,
     /// The context docker commands use now.
     current: Option<String>,
@@ -40,8 +38,13 @@ impl From<Failure> for String {
     }
 }
 
+pub(super) async fn command(args: &[&str]) -> Result<String, String> {
+    docker(args).await.map_err(String::from)
+}
+
 async fn docker(args: &[&str]) -> Result<String, Failure> {
-    let mut cmd = tokio::process::Command::new("docker");
+    let exe = crate::cli::executable().ok_or(Failure::Missing)?;
+    let mut cmd = tokio::process::Command::new(exe);
     cmd.args(args).stdin(std::process::Stdio::null()).kill_on_drop(true);
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
@@ -62,7 +65,7 @@ async fn docker(args: &[&str]) -> Result<String, Failure> {
 pub async fn state(note: &Path) -> State {
     match docker(&["context", "show"]).await {
         Ok(current) => {
-            let active = current == NAME;
+            let active = current == NAME && endpoint().await.is_ok_and(|e| e == host());
             State { cli: true, active, current: Some(current), previous: remembered(note).filter(|_| active) }
         }
         Err(Failure::Missing) => State { cli: false, current: None, active: false, previous: None },
@@ -81,10 +84,37 @@ fn way_back(remembered: Option<String>, existing: &str) -> String {
     remembered.filter(|name| existing.lines().any(|n| n.trim() == name)).unwrap_or_else(|| "default".into())
 }
 
-/// Makes the `pier` context lead to `host` (creating it, or correcting one
-/// left by an older version) and selects it, remembering in `note` which
-/// context was in use until now.
-pub async fn use_pier(host: &str, note: &Path) -> Result<(), String> {
+fn host() -> String {
+    format!("npipe://{}", crate::bridge::PIPE_NAME.replace('\\', "/"))
+}
+
+async fn endpoint() -> Result<String, Failure> {
+    docker(&["context", "inspect", NAME, "--format", "{{.Endpoints.docker.Host}}"]).await
+}
+
+// A user can already have a context called "pier" pointing at a different host.
+pub(super) async fn ensure() -> Result<(), String> {
+    match endpoint().await {
+        Ok(existing) if existing == host() => Ok(()),
+        Ok(_) => Err("The pier context already points elsewhere. Rename it in Docker before retrying.".into()),
+        Err(Failure::Missing) => Err(Failure::Missing.into()),
+        Err(Failure::Said(_)) => {
+            command(&["context", "create", NAME, "--description", "Pier", "--docker", &format!("host={}", host())]).await?;
+            Ok(())
+        }
+    }
+}
+
+fn check_override() -> Result<(), String> {
+    if ["DOCKER_CONTEXT", "DOCKER_HOST"].iter().any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty())) {
+        return Err("DOCKER_CONTEXT or DOCKER_HOST overrides the selected context. Check your environment.".into());
+    }
+    Ok(())
+}
+
+pub async fn use_pier(note: &Path) -> Result<(), String> {
+    check_override()?;
+    ensure().await?;
     let before = docker(&["context", "show"]).await?;
     if before != NAME {
         // Written first: a switch that cannot be undone later is not made.
@@ -93,17 +123,6 @@ pub async fn use_pier(host: &str, note: &Path) -> Result<(), String> {
         }
         std::fs::write(note, &before).map_err(|e| format!("Could not save settings to {}: {e}", note.display()))?;
     }
-    let endpoint = format!("host={host}");
-    match docker(&["context", "inspect", NAME, "--format", "{{.Endpoints.docker.Host}}"]).await {
-        Ok(existing) if existing == host => {}
-        Ok(_) => {
-            docker(&["context", "update", NAME, "--docker", &endpoint]).await?;
-        }
-        Err(Failure::Missing) => return Err(Failure::Missing.into()),
-        Err(Failure::Said(_)) => {
-            docker(&["context", "create", NAME, "--description", "Pier", "--docker", &endpoint]).await?;
-        }
-    }
     docker(&["context", "use", NAME]).await?;
     Ok(())
 }
@@ -111,6 +130,10 @@ pub async fn use_pier(host: &str, note: &Path) -> Result<(), String> {
 /// Selects the context docker commands used before Pier's was selected (see
 /// `way_back`). The `pier` context is left in place for `--context pier`.
 pub async fn leave(note: &Path) -> Result<(), String> {
+    check_override()?;
+    if command(&["context", "show"]).await? != NAME || endpoint().await? != host() {
+        return Err("The Docker context changed. Reopen Settings and check the current context.".into());
+    }
     let names = docker(&["context", "ls", "--format", "{{.Name}}"]).await?;
     docker(&["context", "use", &way_back(remembered(note), &names)]).await?;
     let _ = std::fs::remove_file(note);

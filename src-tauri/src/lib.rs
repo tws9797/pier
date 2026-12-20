@@ -1,4 +1,5 @@
 mod bridge;
+mod cli;
 mod context;
 mod diagnostics;
 mod display;
@@ -240,11 +241,19 @@ mod tests {
         assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
         assert_eq!(std::env::var("PIER_RUNNER").as_deref(), Ok("github-hosted"));
         let root = PathBuf::from(std::env::var_os("RUNNER_TEMP").unwrap()).join("Pier wizard");
-        std::fs::create_dir(&root).unwrap();
-        let state = first_launch(root.join("config.json"));
-        let disk = root.join("engine");
+        let disk = provision::engine_root().unwrap();
         let name = "pier-engine";
-        if std::env::var_os("PIER_TEST_INSTALL_WSL").is_some() {
+        let interrupted = std::env::var_os("PIER_TEST_INTERRUPT_IMPORT").is_some();
+        if interrupted {
+            std::fs::create_dir(&root).unwrap();
+            assert!(!disk.exists());
+        } else {
+            assert!(!root.join("config.json").exists());
+            assert!(std::fs::read_to_string(disk.join("pending")).unwrap().starts_with("importing:"));
+            assert!(provision::check_selection(name).is_err());
+        }
+        let state = first_launch(root.join("config.json"));
+        if interrupted && std::env::var_os("PIER_TEST_INSTALL_WSL").is_some() {
             assert!(!PathBuf::from(std::env::var_os("ProgramFiles").unwrap()).join(r"WSL\wsl.exe").exists());
         }
         provision::setup(&state, &disk).await.unwrap();
@@ -256,6 +265,7 @@ mod tests {
         let status = probe(&state, true, true).await.unwrap();
         assert!(status.engine_running && !status.start_on_login && !status.auto_check_updates);
         assert!(!disk.join("pending").exists());
+        println!("Verified wizard recovery from the pre-registration checkpoint and disabled startup");
         let base = wsl::run_root(name, r#"set -eu
 . /etc/os-release
 test "$ID:$VERSION_CODENAME" = debian:trixie
@@ -1200,9 +1210,10 @@ async fn docker_context(state: State<'_, AppState>) -> Result<context::State, St
 /// what they used before.
 #[tauri::command]
 async fn set_docker_context(state: State<'_, AppState>, pier: bool) -> Result<context::State, String> {
+    let _choice = state.wizard.lock()?;
     let note = state.context_note();
     if pier {
-        context::use_pier(&format!("npipe://{}", bridge::PIPE_NAME.replace('\\', "/")), &note).await?;
+        context::use_pier(&note).await?;
     } else {
         context::leave(&note).await?;
     }
@@ -1737,6 +1748,7 @@ pub fn run() {
             open_terminal,
             pull_image,
             docker_context,
+            cli::setup_windows_cli,
             set_docker_context,
             wsl_memory,
             set_wsl_memory,

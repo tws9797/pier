@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import * as api from "./api";
+import { WindowsCliSetup } from "./WindowsCliSetup";
 import { useI18n } from "./i18n";
 import { displayError } from "./locale";
 
@@ -29,9 +30,10 @@ export function SetupWizard({ status, busy, failure, onRefresh, onSwitch, open }
   const [progress, setProgress] = useState<api.SetupProgress>({ phase: "", running: false, error: null });
   const [error, setError] = useState("");
   const request = useRef(0);
-  const distros = status?.distros ?? [];
+  const [cliBusy, setCliBusy] = useState(false);
+  const distros = (status?.distros ?? []).filter(name => !progress.resumable || name !== "pier-engine");
   const selected = distros.includes(choice) ? choice : !choice && distros.length === 1 ? distros[0] : "";
-  const disabled = busy || progress.running;
+  const disabled = busy || progress.running || cliBusy;
 
   // Reattach to work owned by the desktop process after a window is reopened.
   // Only poll while an installation is actually running.
@@ -92,7 +94,8 @@ export function SetupWizard({ status, busy, failure, onRefresh, onSwitch, open }
                 {zh ? "使用此环境" : "Use this engine"}
               </button>
             </div>
-          </> : <p>{status ? t("No WSL 2 distro found") : t("Could not check WSL")}</p>}
+          </> : progress.resumable ? <p>{zh ? "请在下方继续配置 pier-engine。" : "Resume pier-engine setup below."}</p>
+          : <p>{status ? t("No WSL 2 distro found") : t("Could not check WSL")}</p>}
           {!!status?.wsl1.length && <p>{zh ? "请升级到 WSL 2" : "Upgrade to WSL 2"} · {status.wsl1.join(", ")}</p>}
           {failure && !progress.running && <p className="setup-warning">{displayError(failure, zh)}</p>}
           <button className="btn small" disabled={disabled} onClick={onRefresh}>{status ? t("Refresh distros") : t("Try again")}</button>
@@ -103,11 +106,15 @@ export function SetupWizard({ status, busy, failure, onRefresh, onSwitch, open }
           <p id="setup-impact">{zh
             ? "联网下载精简版 Debian 13，在独立的 WSL 2 磁盘中安装 systemd、Docker Engine、Linux CLI 和 Compose。缺少 WSL 时会请求管理员授权，可能需要重启电脑。卸载 Pier 会保留磁盘和数据。"
             : "Download Debian 13 slim and install systemd, Docker Engine, the Linux CLI and Compose on a separate WSL 2 disk. Installing WSL requires administrator approval and may need a restart. Uninstalling Pier keeps this disk and its data."}</p>
-          <p>{zh ? "已有环境不会迁移。需要在 PowerShell 使用 docker 命令时，请查看设置中的 Windows CLI 说明。"
-            : "Existing engines stay in place. For docker commands in PowerShell, see the Windows CLI instructions in Settings."}</p>
+          <p>{zh ? "已有环境不会迁移。新建磁盘需要至少 2 GiB 可用空间。" :
+            "Existing engines stay in place. A new disk requires at least 2 GiB free."}</p>
+          {progress.resumable && !progress.running && <p role="status">{zh
+            ? "上次配置未完成。继续时将检查磁盘和注册信息，保留已有数据。"
+            : "Setup was interrupted. Pier will check the disk and registration before continuing and preserve existing data."}</p>}
           <button className={"btn" + (distros.length ? "" : " primary")} disabled={disabled}
             aria-describedby="setup-impact" onClick={create}>
             {progress.running ? (zh ? "正在配置…" : "Setting up…") :
+              progress.resumable ? (zh ? "继续配置 pier-engine" : "Resume pier-engine setup") :
               problem || progress.phase === "restart" ? (zh ? "重试配置" : "Retry setup") :
               (zh ? "一键配置 pier-engine" : "Set up pier-engine")}
           </button>
@@ -119,8 +126,12 @@ export function SetupWizard({ status, busy, failure, onRefresh, onSwitch, open }
               "配置未完成。请检查 WSL 2、虚拟化和网络，然后重试。"
               : conflict ? "Choose the existing environment above or check the data directory." :
               "Setup did not finish. Check WSL 2, hardware virtualization and your network, then retry."}
-            <br />{problem}
+            <br />{displayError(problem, zh)}
           </p>}
+        </div>
+        <div className="setup-option">
+          <h2>{zh ? "Windows 命令行（可选）" : "Windows command line (optional)"}</h2>
+          <WindowsCliSetup disabled={disabled} onBusy={setCliBusy} />
         </div>
         <div className="setup-help">
           <button onClick={() => open("https://learn.microsoft.com/windows/wsl/install")}>{t("WSL setup guide ↗")}</button>

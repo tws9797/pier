@@ -7,10 +7,15 @@ use tokio::process::Command;
 use tokio::time::{sleep, timeout};
 
 async fn cli(args: &[&str]) -> String {
+    let mut docker = Command::new("docker.exe");
+    if std::env::var_os("PIER_TEST_MANAGED").is_some() {
+        docker.args(["--context", "pier"]);
+    } else {
+        docker.args(["--host", "npipe:////./pipe/pier_docker"]);
+    }
     let output = timeout(
         Duration::from_secs(80),
-        Command::new("docker.exe")
-            .args(["--host", "npipe:////./pipe/pier_docker"])
+        docker
             .args(args)
             .kill_on_drop(true)
             .output(),

@@ -8,9 +8,11 @@ docker.exe ── \\.\pipe\pier_docker ─────┘
 
 - `src-tauri/src/provision.rs` and `provision-debian.sh` handle new installs. The
   target, Debian archive URL and SHA-256 are fixed in the app. Only WSL installation
-  can request elevation. A pending installation can resume only when both
-  the WSL registration ID and disk directory match. Setup never unregisters
-  a distribution. New markers include the base version. An old ID-only marker
+  can request elevation. Before import, an atomic pending marker records
+  the random suffix of the new disk directory. A matching physical path
+  allows recovery if Pier exited before saving the WSL ID. Before package
+  setup the marker is bound to that registration ID as well. Setup never
+  unregisters a distribution. An old ID-only marker
   resumes Alpine using `provision.sh`. Debian setup lets the guest stop
   naturally, then checks that systemd runs as PID 1 before starting Docker.
   No global WSL shutdown is needed. Older Alpine engines keep their service script.
@@ -107,9 +109,12 @@ Things worth knowing:
 - "Use Pier for docker commands" in Settings runs `docker context create
   pier` and `docker context use pier` for you (`src-tauri/src/context.rs`).
   The context in use before is remembered (in `docker-context` next to
-  `config.json`) and is what "Stop using Pier" goes back to. It needs a
-  docker.exe on PATH; Pier does not ship one (`winget install
-  Docker.DockerCLI` installs the CLI on its own, without Docker Desktop).
+  `config.json`) and is what "Stop using Pier" goes back to. A context with
+  a conflicting endpoint is never repointed.
+- `src-tauri/src/cli.rs` handles the optional Windows CLI setup. It checks
+  PATH first, verifies missing downloads before publishing each file without
+  replacement, and appends only the managed CLI folder to the user PATH.
+  Creating the context and selecting it are separate operations.
 - "Memory limit" in Settings is the `memory` line under `[wsl2]` in
   `%UserProfile%\.wslconfig` (`src-tauri/src/wslconfig.rs`). It is WSL's
   setting for all distros together. Clearing it restores the WSL default.

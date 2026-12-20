@@ -181,7 +181,6 @@ export const zhCN = {
   "Switching changes the engine for Pier and new connections through its Windows pipe. The previous engine can keep running.": "切换后，Pier 和通过 Windows 管道建立的新连接将使用所选引擎。之前的引擎可以继续运行。",
   "No WSL 2 distro found. Open Containers for setup instructions.": "未找到 WSL 2 发行版。请前往“容器”页查看设置说明。",
   "Use docker from Windows": "在 Windows 中使用 Docker",
-  "docker.exe was not found on PATH, and Pier does not include one. Install it (winget install Docker.DockerCLI), then run this:": "在 PATH 中找不到 docker.exe，Pier 也不附带此程序。请先运行 winget install Docker.DockerCLI 安装，再执行下方命令。",
   "docker commands on Windows do not go to Pier yet.": "Windows 上的 docker 命令尚未连接到 Pier。",
   "Stop using Pier for docker commands": "恢复原来的 Docker 上下文",
   "Use Pier for docker commands": "通过 Pier 运行 docker 命令",

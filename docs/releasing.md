@@ -7,7 +7,11 @@
 The rc.1 push workflow also runs the real first-run backend on a fresh
 GitHub-hosted Windows Server VM with virtualization enabled and no configured
 distros. The workflow removes the preinstalled WSL runtime on that VM only.
-It creates a Debian 13 engine, checks systemd and on-demand activation,
+It hides the runner's docker.exe from PATH and uses an isolated Docker
+config. The VM exits the test process twice, once before PATH publication
+and once after WSL import. Fresh processes must finish setup with the
+same CLI file, registration and disk, keeping login startup off and the
+default context unchanged. It checks Debian 13, systemd and on-demand activation,
 exercises reuse and collision protection, and runs the Windows Docker CLI
 suite against a local image. The guest and its VM must exit naturally,
 and the next Windows CLI command must wake the engine. The idle threshold

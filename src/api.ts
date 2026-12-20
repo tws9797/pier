@@ -74,7 +74,7 @@ const windowNumber = (window as unknown as { __PIER_WINDOW__?: number }).__PIER_
 
 export const getStatus = (rescan = false) => (live ? invoke<Status>("status", { rescan }) : demo.status(rescan));
 export type SetupPhase = "" | "wsl" | "installWsl" | "restart" | "download" | "import" | "packages" | "systemd" | "verify" | "ready";
-export interface SetupProgress { phase: SetupPhase; running: boolean; error: string | null }
+export interface SetupProgress { resumable?: boolean; phase: SetupPhase; running: boolean; error: string | null }
 export const setupProgress = () => live ? invoke<SetupProgress>("setup_progress") : demo.setupProgress();
 export const createEngine = () => live ? invoke<void>("create_engine") : demo.createEngine();
 export const setDistro = (name: string) => (live ? invoke<void>("set_distro", { name }) : demo.setDistro(name));
@@ -283,7 +283,7 @@ export async function pullImage(distro: string, image: string, onProgress: (p: P
 
 /** Where docker commands typed on Windows go. */
 export interface DockerContext {
-  /** docker.exe is installed (on PATH). */
+  /** docker.exe is on PATH or in the per-user install folder. */
   cli: boolean;
   /** The context in use, when the CLI would say. */
   current: string | null;
@@ -293,7 +293,10 @@ export interface DockerContext {
   previous: string | null;
 }
 export const dockerContext = () => (live ? invoke<DockerContext>("docker_context") : demo.dockerContext());
-/** Points docker commands on Windows at Pier (`true`), or back at what they used before. */
+/** Install missing tools and create a named context without switching. */
+export const setupWindowsCli = () =>
+  live ? invoke<DockerContext>("setup_windows_cli") : demo.setupWindowsCli();
+
 export const setDockerContext = (pier: boolean) =>
   live ? invoke<DockerContext>("set_docker_context", { pier }) : demo.setDockerContext(pier);
 
