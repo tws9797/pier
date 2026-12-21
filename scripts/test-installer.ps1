@@ -66,6 +66,38 @@ function Assert-PierInstalled([string]$Expected) {
     Write-Output "Verified installed Pier $Expected and its Windows registration"
 }
 
+# Extract the icon Windows displays, including the NSIS stub's own resources.
+function Assert-PierIcons {
+    Add-Type -AssemblyName System.Drawing
+    $source = (Resolve-Path 'src-tauri/icons/icon.ico').Path
+    $html = Get-Content -LiteralPath 'dist/index.html' -Raw
+    if ($html -notmatch '<link rel="icon"[^>]*href="(/assets/[^"]+\.ico)"' -or
+        (Get-FileHash -LiteralPath "dist$($Matches[1])").Hash -ne (Get-FileHash -LiteralPath $source).Hash) {
+        throw 'The browser icon differs from the desktop icon'
+    }
+    foreach ($file in $candidate, $exe, $uninstaller) {
+        $actual = [Drawing.Icon]::ExtractAssociatedIcon($file)
+        $reference = [Drawing.Icon]::new($source, $actual.Size)
+        $a = $actual.ToBitmap()
+        $b = $reference.ToBitmap()
+        try {
+            for ($y = 0; $y -lt $a.Height; $y++) {
+                for ($x = 0; $x -lt $a.Width; $x++) {
+                    if ($a.GetPixel($x, $y).ToArgb() -ne $b.GetPixel($x, $y).ToArgb()) {
+                        throw "Unexpected icon in $file at ($x, $y)"
+                    }
+                }
+            }
+        } finally {
+            $a.Dispose()
+            $b.Dispose()
+            $reference.Dispose()
+            $actual.Dispose()
+        }
+    }
+    Write-Output 'Verified browser, application, installer and uninstaller icons'
+}
+
 function Assert-PierLoginDisabled([string]$Scenario) {
     if ((Test-Path -LiteralPath $startup) -and
         (Get-Item -LiteralPath $startup).GetValueNames() -contains 'Pier') {
@@ -164,6 +196,7 @@ function Test-PierNetwork([string]$Scenario, [switch]$Control, [switch]$TrayOnly
 
 Invoke-PierSetup $candidate '/S /NS'
 Assert-PierInstalled $version
+Assert-PierIcons
 Assert-PierLoginDisabled 'clean install'
 Test-PierNetwork 'Clean install'
 Assert-PierLoginDisabled 'first launch'
