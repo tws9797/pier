@@ -6,6 +6,12 @@ Use PowerShell 7, Node.js 24, stable Rust for Windows x64 MSVC and Visual
 Studio Build Tools with the C++ desktop workload. Run commands at the
 repository root. Keep release keys outside the checkout.
 
+## Run locally
+
+After `npm ci`, use `npm run dev` for a browser preview with sample data.
+Stop the preview and run `npm run tauri dev` to connect to Docker in WSL2.
+Check the selected distribution before making changes.
+
 ## Test a change
 
 ```powershell

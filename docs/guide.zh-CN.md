@@ -1,0 +1,57 @@
+# Pier 使用指南
+
+[下载 Windows x64 安装包](https://github.com/tws9797/pier/releases/latest) · [中文首页](../README.zh-CN.md) · [English](guide.md) · [签名说明](../README.md#code-signing-policy)
+
+## 第一次使用
+
+1. 在 PowerShell 运行 `wsl --list --verbose`。找到装有 Docker Engine 的发行版，确认 **VERSION** 是 **2**。如果还没有，请先安装 [WSL2](https://learn.microsoft.com/zh-cn/windows/wsl/install) 和 [Docker Engine](https://docs.docker.com/engine/install/)。
+2. 在上方发布页下载 `Pier_<版本号>_x64-setup.exe`。目前安装包没有 Windows 发布者签名，系统可能显示「未知发布者」。应用内更新会另外验证下载文件的签名。
+3. 打开 **Settings → WSL distro** 选择发行版。核对左下角名称，需要时点 **Start engine**。看到 **Running** 和 Docker 版本号就连上了。
+4. 进入 **Containers**，按名称或镜像筛选，点击一行打开日志。筛选时，项目旁的启停按钮只影响匹配的容器。
+
+## 试跑一个容器
+
+在 **Images → Pull image** 输入 `alpine:3.21`，点击 **Pull**。可以切换页面查看其他内容，拉取会在原发行版继续。关闭窗口会取消拉取。当前仅支持公开镜像。
+
+拉取完成后，在同一发行版内能访问 Docker 的 Linux 终端运行下面的命令。
+
+```sh
+docker run --rm alpine:3.21 sh -c 'echo "Hello from Pier" && sleep 120'
+```
+
+回到 **Containers**，搜索 `alpine` 并打开容器，能在 **Logs** 看到 `Hello from Pier`。两分钟后 Docker 自动删除这个示例容器，镜像会保留。
+
+## 排查问题
+
+- **Logs** 按 Ctrl+F 搜索，Enter 跳到上一处，Shift+Enter 跳到下一处。点分栏图标可将面板移到底部或右侧。
+- **Inspect** 查看端口、数据卷挂载、网络和环境变量。分享截图前请检查日志、环境变量及原始 JSON 中是否包含密钥。
+- **Volumes** 中的数据卷无法删除时，检查已停止容器的 **Inspect → Mounts**。停止容器仍会保留挂载关系。**Remove unused** 可能删除含有业务数据的命名卷，请先备份。
+
+![在右侧 Inspect 面板查看 MySQL 容器的数据卷、端口和网络](screenshots/inspect.jpg)
+
+## 从 Windows 连接 Docker
+
+如果 Windows 已有 `docker.exe`，可在 PowerShell 里只针对一次查询指定 Pier，保留当前 Docker 上下文。
+
+```powershell
+docker --host npipe:////./pipe/pier_docker ps
+```
+
+**Settings → Use Pier for docker commands** 会改变 Windows Docker CLI 的默认上下文，也会影响其他使用它的终端和工具。点击 **Stop using Pier for docker commands** 可切回原上下文。如果原上下文已被删除，会回到 `default`。
+
+## 停止与卸载
+
+| 操作 | 影响 |
+| --- | --- |
+| 关闭窗口 | Pier 留在托盘，点击托盘图标可重新打开。 |
+| Stop engine | 空闲时直接停止。检测到活动或无法确认状态时会二次确认。请同时检查 WSL 终端里的任务。 |
+| Stop engine and shut down distro | 结束目标发行版内的全部进程，包括编辑器和终端。请先保存工作。 |
+| Memory limit | 修改所有 WSL2 发行版共用的内存上限，在虚拟机下次启动时生效。 |
+
+卸载前，先在 Pier 设置里恢复 Docker 上下文，按需还原 WSL 内存上限。然后从托盘选择 **Quit**，到 Windows「设置 → 应用 → 已安装的应用」卸载 Pier。
+
+## 开发与许可
+
+安装 Node.js 24 后运行 `npm ci` 和 `npm run dev`，可用示例数据预览界面。桌面版还需要 Rust 和 Visual Studio 的 C++ 桌面开发工具。详见[构建与发布](releasing.md)和[工作原理](architecture.md)。
+
+Pier 使用 [MIT 许可证](../LICENSE)。允许商用和修改，分发副本或实质性部分时须保留版权及许可声明。

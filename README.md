@@ -1,107 +1,34 @@
 <p align="center">
-  <img src="src-tauri/icons/128x128.png" width="72" alt="">
+  <img src="docs/pier.png" width="96" height="96" alt="">
 </p>
 
 <h1 align="center">Pier</h1>
 
 <p align="center">
-  Manage Docker in WSL2 from a Windows desktop app.
+  A lightweight Docker Desktop alternative for Windows, inspired by <a href="https://orbstack.dev/">OrbStack</a>.
 </p>
 
 <p align="center">
   <a href="https://github.com/tws9797/pier/releases/latest"><strong>Download for Windows x64</strong></a>
-  · <a href="README.zh-CN.md">中文指南</a>
   · <a href="docs/guide.md">User guide</a>
-  · <a href="#code-signing-policy">Code signing policy</a>
+  · <a href="README.zh-CN.md">中文</a>
   · <a href="LICENSE">MIT</a>
 </p>
 
-![Pier showing Compose services, resource usage and a search for payments in the API container logs](docs/screenshots/containers.jpg)
+Pier connects to Docker Engine in your WSL2 distro. Start and stop containers,
+search live logs, and manage images and volumes without moving your data.
 
-*The screenshots use Pier's browser preview with sample data.*
-
-Pier connects to Docker Engine in a WSL2 distribution you choose. Keep using
-your existing Docker volumes, Compose projects and CLI. Pier runs in the
-Windows tray and uses the WSL environment you already have.
-
-- **Find a container.** Filter by name or image, see CPU and memory use,
-  and start or stop the matching services in a Compose project.
-- **Trace a problem.** Search live logs and inspect ports, mounts and
-  networks alongside the list.
-- **Manage storage.** Pull public images, review selected images or volumes
-  and confirm cleanup before it runs.
-- **Connect your tools.** Point the Windows Docker CLI at Pier and switch
-  back to your previous context from Settings.
+![Pier showing Compose services and live container logs with sample data](docs/screenshots/containers.jpg)
 
 ## Get started
 
-1. On Windows x64, run `wsl --list --verbose` in PowerShell. Choose a
-   version 2 distribution that already has Docker Engine installed.
-   Pier doesn't bundle a Linux distribution, Docker Engine or the Windows CLI.
-2. Download `Pier_<version>_x64-setup.exe` from
-   [GitHub Releases](https://github.com/tws9797/pier/releases/latest).
-   See the [signing policy](#code-signing-policy) before installing.
-3. Open **Settings → WSL distro** and check the selected distribution.
-   Choose **Start engine** if it's stopped.
-4. Open **Containers** and select a row to see its logs. If the list is
-   empty, [try a public image](docs/guide.md#pull-your-first-image).
-
-Closing the window leaves Pier in the tray. To exit, use **Quit** in
-the tray menu. [Read the guide](docs/guide.md) for idle behavior, keyboard
-shortcuts, cleanup, troubleshooting and uninstall instructions.
+Install [Docker Engine](https://docs.docker.com/engine/install/) in [WSL2](https://learn.microsoft.com/windows/wsl/install) if you haven't already.
+Open Pier, select your distro under **Settings → WSL distro**, then choose **Start engine** if needed.
 
 ## Code signing policy
 
-The [maintainer, tws9797](https://github.com/tws9797), reviews contributions
-and approves releases. The in-app updater verifies the downloaded installer
-against the public key embedded in Pier before running it. The current
-installer has no Windows Authenticode signature. Windows may show
-**Unknown publisher** on a manual install.
+The [maintainer](https://github.com/tws9797) reviews contributions and approves releases.
+The installer is unsigned, so Windows may show **Unknown publisher**.
+Pier verifies in-app updates using its embedded public key.
 
-Use the release page above for normal installs. GitHub Actions produces
-unsigned test builds without an update manifest.
-[Build and release instructions](docs/releasing.md) explain how to verify
-artifacts and configure updates for a fork.
-
-### Privacy and network access
-
-Opening the window checks GitHub Releases for updates. Pier caches
-successful checks in memory for 24 hours. You can check again in Settings.
-An installer downloads only when you choose to install an update.
-[GitHub's privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)
-covers these requests.
-
-Pier communicates with Docker locally through WSL. Pulling an image asks
-Docker to contact the image registry under that registry's privacy policy.
-The bridge gives clients running as your Windows user control of Docker in
-the selected distribution. The WSL relay runs as root. Review logs and
-environment variables for secrets before sharing them.
-
-## Develop
-
-Use Node.js 24 and npm. For the desktop app, also install stable Rust
-with the MSVC toolchain and the **Desktop development with C++** workload
-in Visual Studio Build Tools.
-
-```powershell
-npm ci
-npm run dev         # Browser preview with sample data
-```
-
-For a real Docker connection, stop the preview and run `npm run tauri dev`
-on Windows with WSL2. Check the selected distribution before making changes.
-
-```powershell
-npm test
-npm run build
-cargo test --lib --locked --manifest-path src-tauri/Cargo.toml
-```
-
-The Rust tests that require a disposable WSL environment are ignored by
-default. See [how Pier works](docs/architecture.md) and the
-[build guide](docs/releasing.md) for details.
-
-## License
-
-[MIT](LICENSE). Keep the copyright and permission notice with copies or
-substantial portions of Pier. Third-party components retain their own licenses.
+[Privacy and network access](docs/guide.md#privacy-and-network-access) · [Architecture](docs/architecture.md) · [Build and release](docs/releasing.md)

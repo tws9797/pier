@@ -1,6 +1,6 @@
 # Using Pier
 
-[Download for Windows x64](https://github.com/tws9797/pier/releases/latest) · [中文指南](../README.zh-CN.md) · [Code signing policy](../README.md#code-signing-policy)
+[Download for Windows x64](https://github.com/tws9797/pier/releases/latest) · [中文指南](guide.zh-CN.md) · [Code signing policy](../README.md#code-signing-policy)
 
 ## Choose an engine
 
@@ -111,3 +111,17 @@ in Settings first. Undo any shared WSL memory limit you no longer want.
 Quit Pier from the tray, then remove **Pier** in **Windows Settings →
 Apps → Installed apps**. Your WSL distributions and Docker data are managed
 separately.
+
+## Privacy and network access
+
+Opening the window checks GitHub Releases for updates. Pier caches
+successful checks in memory for 24 hours. You can check again in Settings.
+An installer downloads only when you choose to install an update.
+[GitHub's privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)
+covers these requests.
+
+Pier communicates with Docker locally through WSL. Pulling an image asks
+Docker to contact the image registry under that registry's privacy policy.
+The bridge gives clients running as your Windows user control of Docker in
+the selected distribution. The WSL relay runs as root. Review logs and
+environment variables for secrets before sharing them.
