@@ -6,6 +6,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON}
 fn cutout(source: &Image<'_>, light_taskbar: bool) -> Image<'static> {
     const TILE_GREEN: u8 = 59;
     const RANGE: u16 = 255 - TILE_GREEN as u16;
+    let foreground = if light_taskbar { 25 } else { 255 };
     let mut rgba = source.rgba().to_vec();
     for pixel in rgba.chunks_exact_mut(4) {
         // Green has the most contrast between Pier purple (#773bee) and
@@ -16,8 +17,8 @@ fn cutout(source: &Image<'_>, light_taskbar: bool) -> Image<'static> {
         } else {
             0 // rounded corners of the tile
         };
-        // tray-icon passes premultiplied BGRA directly to Win32 CreateIcon.
-        let gray = if light_taskbar { alpha / 10 } else { alpha };
+        // CreateIcon applies alpha itself. Premultiplying here darkens the edges.
+        let gray = if alpha == 0 { 0 } else { foreground };
         pixel.copy_from_slice(&[gray, gray, gray, alpha]);
     }
     Image::new_owned(rgba, source.width(), source.height())
@@ -85,11 +86,11 @@ mod tests {
         let dark = cutout(&source, true);
         assert_eq!(
             white.rgba(),
-            &[0, 0, 0, 0, 255, 255, 255, 255, 128, 128, 128, 128, 0, 0, 0, 0]
+            &[0, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 128, 0, 0, 0, 0]
         );
         assert_eq!(
             dark.rgba(),
-            &[0, 0, 0, 0, 25, 25, 25, 255, 12, 12, 12, 128, 0, 0, 0, 0]
+            &[0, 0, 0, 0, 25, 25, 25, 255, 25, 25, 25, 128, 0, 0, 0, 0]
         );
         assert_eq!(source.rgba(), pixels);
     }
