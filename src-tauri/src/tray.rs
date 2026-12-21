@@ -1,5 +1,8 @@
 //! Taking a menu snapshot does no I/O. Check status explicitly for a fresh
 //! probe. A command is bound to the target and epoch shown in the menu.
+#[cfg(windows)]
+mod icon;
+
 use crate::{
     engine::{Engine, Target},
     AppState, Language,
@@ -293,8 +296,12 @@ pub fn install(app: &tauri::App) -> tauri::Result<()> {
     app.manage(controls.clone());
     localize(app.handle());
     let commands = controls.clone();
-    TrayIconBuilder::new()
-        .icon(app.default_window_icon().unwrap().clone())
+    #[cfg(windows)]
+    let image = icon::current(app.handle());
+    #[cfg(not(windows))]
+    let image = app.default_window_icon().unwrap().clone();
+    let tray = TrayIconBuilder::new()
+        .icon(image)
         .tooltip("Pier")
         .menu(&menu)
         .show_menu_on_left_click(false)
@@ -321,5 +328,9 @@ pub fn install(app: &tauri::App) -> tauri::Result<()> {
             _ => {}
         })
         .build(app)?;
+    #[cfg(windows)]
+    icon::follow_taskbar(tray);
+    #[cfg(not(windows))]
+    drop(tray);
     Ok(())
 }
