@@ -8,6 +8,13 @@ use std::sync::Arc;
 
 use crate::engine::Engine;
 
+#[cfg(windows)]
+mod mounts;
+#[cfg(windows)]
+mod proxy;
+#[cfg(all(windows, test))]
+mod tests;
+
 pub const PIPE_NAME: &str = r"\\.\pipe\pier_docker";
 
 /// Every instance, including replacements, gets the same local-user-only policy.
@@ -126,19 +133,23 @@ async fn relay(distro: &str, client: tokio::net::windows::named_pipe::NamedPipeS
     let (Some(from_engine), Some(to_engine)) = (relay.stdout.take(), relay.stdin.take()) else {
         return;
     };
-    forward(client, from_engine, to_engine).await;
+    let _ = proxy::serve(client, from_engine, to_engine, |paths| {
+        crate::wsl::mount_paths(distro, paths)
+    }).await;
     drop(relay); // ends wsl.exe and its helper, so nothing is left holding the distro
 }
 
 #[cfg(windows)]
 async fn forward(
-    client: tokio::net::windows::named_pipe::NamedPipeServer,
+    client: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    buffered: bytes::Bytes,
     mut from_engine: impl tokio::io::AsyncRead + Unpin,
     mut to_engine: impl tokio::io::AsyncWrite + Unpin,
 ) {
     use tokio::io::{copy, AsyncReadExt};
 
-    let (mut from_client, mut to_client) = tokio::io::split(client);
+    let (from_client, mut to_client) = tokio::io::split(client);
+    let mut from_client = buffered.as_ref().chain(from_client);
     tokio::select! {
         _ = async {
             if copy(&mut from_client, &mut to_engine).await.is_ok() {
@@ -171,7 +182,7 @@ async fn stdin_eof_keeps_output_open_until_the_client_disconnects() {
     server.connect().await.unwrap();
     let (mut stdin, to_engine) = duplex(32);
     let (from_engine, mut stdout) = duplex(32);
-    let relay = tokio::spawn(forward(server, from_engine, to_engine));
+    let relay = tokio::spawn(forward(server, bytes::Bytes::new(), from_engine, to_engine));
 
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         client.write_all(b"hi").await.unwrap();

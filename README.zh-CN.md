@@ -23,7 +23,7 @@ Pier 默认跟随 Windows 显示语言。中文系统使用简体中文，其他
 ## 第一次使用
 
 1. 在 Windows 11 x64 上安装 `Pier_<版本号>_x64-setup.exe`。目前安装包没有 Windows 发布者签名，系统可能显示「未知发布者」。应用内更新会另外验证下载文件的签名。
-2. rc.1 首次启动时选择一种方式。**复用现有环境** 会检查你选定的 WSL 2 发行版中是否已安装 Docker Engine。**一键配置 pier-engine** 会联网下载并校验精简版 Debian 13，在独立的 WSL 2 磁盘中安装 systemd、Docker Engine、Linux CLI、Buildx 和 Compose。两种方式都不会开启登录启动或切换 Windows Docker 上下文。
+2. 首次启动时选择一种方式。**复用现有环境** 会检查你选定的 WSL 2 发行版中是否已安装 Docker Engine。**一键配置 pier-engine** 会联网下载并校验精简版 Debian 13，在独立的 WSL 2 磁盘中安装 systemd、Docker Engine、Linux CLI、Buildx 和 Compose。两种方式都不会开启登录启动或切换 Windows Docker 上下文。
 3. 缺少 WSL 时，请批准 Windows 的管理员提示。若提示重启，请保存工作，重启电脑后重新打开 Pier 继续配置。已有 Docker 环境的用户升级时保留原选择。检查左下角名称，需要时点 **启动引擎**。看到 **运行中** 和 Docker 版本号就连上了。
 
    刚装好发行版时，点 **刷新发行版** 重新检测，无需重开 Pier。WSL 1 和 Docker Desktop 的内部发行版不能用作目标。若之前选中的发行版消失，Pier 会暂停接受新的 Docker 连接。即便同名发行版重新出现，也需要你再次选择。日常切换可用 **设置 → WSL 发行版**，切换会影响通过 Pier 连接的 Windows 工具。
@@ -67,7 +67,7 @@ docker run --rm alpine:3.21 sh -c 'echo "Hello from Pier" && sleep 120'
 
 **默认不随 Windows 登录启动。** 选择 Pier 作为 Docker 上下文也不会开启自启动。只有你主动勾选 **设置 → 登录 Windows 时启动 Pier**，Pier 才会在登录时进入托盘。取消勾选即可关闭。
 
-在 rc.1 中，右键托盘图标可以查看上次已知的引擎状态。**检查状态** 不会唤醒休眠的引擎。**停止引擎** 会先确认目标发行版和可能受影响的工作，只停止 Docker。
+右键托盘图标可以查看上次已知的引擎状态。**检查状态** 不会唤醒休眠的引擎。**停止引擎** 会先确认目标发行版和可能受影响的工作，只停止 Docker。
 
 在 **镜像** 和 **数据卷** 中按 Ctrl+F 筛选，方向键移动，空格选择，Shift+空格连续选择。筛选会取消隐藏项的勾选。点击 **磁盘占用** 才会计算整个引擎的占用，可按大小排序。可回收量为估算值，未使用的卷也可能存有重要数据。
 
@@ -82,6 +82,12 @@ docker --host npipe:////./pipe/pier_docker ps
 ```
 
 **设置 → 通过 Pier 运行 docker 命令** 会改变 Windows Docker CLI 的默认上下文，也会影响其他使用它的终端和工具。点击 **恢复原来的 Docker 上下文** 可切回原上下文。如果原上下文已被删除，会回到 `default`。
+
+### 从 Windows 挂载文件和目录
+
+从 rc.2 起，在项目目录运行 `docker --context pier compose up` 时，可以沿用 `./src:/app:ro`。Windows 版 Compose 先将相对路径展开为盘符路径，Pier 再通过当前发行版的 `wslpath` 转换挂载源。`docker run -v` 和 `--mount` 也支持盘符绝对路径。容器内路径、读写权限和命名卷保持不变。
+
+如果转换失败，请检查目标发行版能否执行 `wslpath -au 'C:\work\src'`，将示例路径换成实际目录。请保留 Compose 的默认路径处理方式。开启 `COMPOSE_CONVERT_WINDOWS_PATHS` 后可能得到 `/c/...`，Pier 会将它当作普通 Linux 路径。暂不转换 UNC 路径和跨发行版挂载。
 
 ## 隐私与网络访问
 

@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, 'test/0.2.0', 'test/0.3.0', 'test/1.0.0-rc.1']
+    branches: [main, 'test/0.2.0', 'test/0.3.0', 'test/1.0.0-rc.2']
     tags: ['v*']
   pull_request:
   workflow_dispatch:
@@ -47,7 +47,7 @@ jobs:
         working-directory: src-tauri
 
       - name: Verify WSL 2 memory limits in a disposable VM
-        if: github.event_name == 'push' && github.ref == 'refs/heads/test/1.0.0-rc.1'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/test/1.0.0-rc.2'
         working-directory: src-tauri
         env:
           PIER_RUNNER: ${{ runner.environment }}
@@ -57,12 +57,12 @@ jobs:
       # Test builds have no public release URL. Use the exact commits and
       # separate output directories, sharing only Cargo's build cache.
       - name: Build upgrade baselines
-        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/test/0.3.0' || github.ref == 'refs/heads/test/1.0.0-rc.1')
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/test/0.3.0' || github.ref == 'refs/heads/test/1.0.0-rc.2')
         shell: pwsh
         run: |
           $env:CARGO_TARGET_DIR = Join-Path $PWD 'src-tauri/target'
           $sources = [ordered]@{ '0.2.0' = 'fb201fe5ce7affac121d9cefb661036e39388415' }
-          if ($env:GITHUB_REF -eq 'refs/heads/test/1.0.0-rc.1') {
+          if ($env:GITHUB_REF -eq 'refs/heads/test/1.0.0-rc.2') {
             $sources['0.3.0'] = 'be6e1fd98b279ac97b8d7c45013918d882ec25e5'
           }
           foreach ($ver in $sources.Keys) {
@@ -109,7 +109,7 @@ jobs:
           retention-days: 14
 
   first-run:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/test/1.0.0-rc.1'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/test/1.0.0-rc.2'
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -160,7 +160,7 @@ jobs:
 
   compare-engines:
     # Expensive, opt-in comparison on its own disposable VM.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/test/1.0.0-rc.1' && contains(github.event.head_commit.message, '[engine-bench]')
+    if: github.event_name == 'push' && github.ref == 'refs/heads/test/1.0.0-rc.2' && contains(github.event.head_commit.message, '[engine-bench]')
     runs-on: windows-latest
     timeout-minutes: 40
     steps:

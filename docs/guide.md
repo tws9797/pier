@@ -17,7 +17,7 @@ to restore automatic selection for that setting.
 
 ## Choose an engine
 
-Install Pier on Windows 11 x64. On first launch in rc.1, choose one of the following.
+Install Pier on Windows 11 x64. On first launch, choose one of the following.
 
 - **Use an existing engine** checks the selected WSL 2 distro for Docker Engine.
   This can start the distro. Pier does not install packages in it. If Docker
@@ -218,6 +218,23 @@ the previous context, or `default` if that context is gone.
 | Memory stays allocated | Close unused WSL shells. See [idle behavior](architecture.md) before stopping an engine. |
 | Saved memory limit seems unchanged | Settings shows the saved value. WSL 2 reads it on the next VM start. In a running distro, check `grep MemTotal /proc/meminfo`. Linux reserves some memory, so the value is slightly lower than the limit. |
 | Update fails | Leave the current install in place and download the latest setup file from the release page. Versions before 0.1.7 require one manual upgrade. |
+
+## Windows bind mounts
+
+From rc.2, run `docker --context pier compose up` in the Windows project
+directory. Compose expands a source like `./src` into an absolute path and
+Pier translates it for the selected distro. For a read-only example with a
+local Alpine image, run this in PowerShell from a folder containing `src`.
+
+```powershell
+docker --context pier run --rm -v "${PWD}\src:/app:ro" alpine:3.21 ls /app
+```
+
+Both `-v` and `--mount type=bind` accept absolute drive paths. If translation
+fails, check that the drive is mounted and run `wslpath -au 'C:\work\src'`
+inside the selected distro with your actual path. Leave
+`COMPOSE_CONVERT_WINDOWS_PATHS` unset. Paths like `/c/work` are passed through
+as Linux paths. UNC shares and paths into other WSL distros aren't translated.
 
 ## Local diagnostics
 

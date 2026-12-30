@@ -1,10 +1,10 @@
 # Building Pier for Windows
 
-[Code signing policy](../README.md#code-signing-policy) · [CI runs](https://github.com/tws9797/pier/actions/workflows/ci.yml) · [Release candidate notes](releases/1.0.0-rc.1.md)
+[Code signing policy](../README.md#code-signing-policy) · [CI runs](https://github.com/tws9797/pier/actions/workflows/ci.yml) · [Release candidate notes](releases/1.0.0-rc.2.md)
 
 ## Release candidate
 
-The rc.1 push workflow also runs the real first-run backend on a fresh
+The rc.2 push workflow also runs the real first-run backend on a fresh
 GitHub-hosted Windows Server VM with virtualization enabled and no configured
 distros. The workflow removes the preinstalled WSL runtime on that VM only.
 It hides the runner's docker.exe from PATH and uses an isolated Docker
@@ -21,7 +21,7 @@ Do not run
 `scripts/test-first-run.ps1` on a workstation. A clean Windows install
 without WSL still needs a manual check for elevation and restart.
 
-Features are frozen for 1.0.0-rc.1. Keep release candidates off the
+Features are frozen for 1.0.0-rc.2. Keep release candidates off the
 stable channel. Never mark one as latest or replace the stable update
 manifest. The local release script builds and signs a candidate without
 printing a stable publication command.
@@ -76,7 +76,9 @@ To review the production UI with sample data, run
 The preview simulates the engine, Windows CLI settings and updates. Before
 shipping a bridge change, run the Windows Docker CLI against the bridge
 built from this checkout. Choose a running WSL distribution with Docker
-Engine and an existing local Alpine image. Substitute their names below.
+Engine, a local Alpine image and a Windows CLI with Compose. Keep the
+Windows temp directory on a drive mounted in that distro. Substitute
+their names below.
 
 ```powershell
 $env:PIER_TEST_DISTRO = "Ubuntu"
@@ -86,8 +88,10 @@ cargo test --lib --locked --manifest-path src-tauri/Cargo.toml bridge::real_dock
 
 This uses a separate named pipe and leaves the installed Pier and Docker
 context alone. The tests create temporary containers with networking disabled
-and never pull images. They check attached commands, piped stdin, output
-after EOF and exit codes. Running `node --test tests/bridge.test.mjs` with
+and never pull images. They check file and directory binds, a temporary named
+volume, repeated Compose starts, archive transfers, attached commands, piped
+stdin, output after EOF and exit codes.
+Running `node --test tests/bridge.test.mjs` with
 `PIER_TEST_IMAGE` set tests the installed Pier instead.
 For the WSL command timeout and state tests, use a running disposable
 distro with `pgrep` and keep `PIER_TEST_DISTRO` set.
@@ -142,7 +146,7 @@ launch, after upgrade or at tray startup. WebView2 and other child process
 counts are reported separately. This does not install a live update or
 require a running Docker engine.
 
-Both `test/0.3.0` and `test/1.0.0-rc.1` build the 0.2.0 baseline from
+Both `test/0.3.0` and `test/1.0.0-rc.2` build the 0.2.0 baseline from
 commit `fb201fe` to check that an update opt-in and a missing target
 survive the upgrade. The RC branch also builds 0.3.0 from `be6e1fd`
 and runs the installer with the updater's restart arguments. Verify the

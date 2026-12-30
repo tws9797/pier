@@ -340,6 +340,43 @@ pub fn bridge_relay(distro: &str) -> std::io::Result<Session> {
     spawn_relay(distro, "bridge")
 }
 
+/// One WSL launch for all the distinct sources in a create request. Use the
+/// distro's own drive mappings. Paths are data on stdin, never shell source,
+/// and aren't subject to Windows' command-line length limit.
+#[cfg(windows)]
+pub async fn mount_paths(distro: &str, paths: String) -> std::io::Result<String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use std::io::Error;
+
+    const CONVERT: &str = r#"while IFS= read -r path; do
+  wslpath -au "$path" </dev/null || exit 1
+done"#;
+    let mut session = Session::spawn(
+        wsl().args(["-d", distro, "-u", "root", "-e", "sh", "-c", CONVERT])
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
+    )?;
+    let mut input = session.stdin.take().ok_or_else(|| Error::other("missing stdin"))?;
+    let mut output = session.stdout.take().ok_or_else(|| Error::other("missing stdout"))?;
+    let mut result = String::new();
+    // Drain stdout concurrently so a large batch cannot deadlock both pipes.
+    let ((), (), status) = tokio::try_join!(
+        async move { input.write_all(paths.as_bytes()).await },
+        async {
+            const LIMIT: u64 = 16 * 1024 * 1024;
+            let n = (&mut output).take(LIMIT + 1).read_to_string(&mut result).await?;
+            if n as u64 > LIMIT {
+                return Err(Error::other("wslpath output too long"));
+            }
+            Ok(())
+        },
+        session.wait(),
+    )?;
+    if !status.success() {
+        return Err(Error::other("wslpath failed"));
+    }
+    Ok(result)
+}
+
 fn spawn_relay(distro: &str, mode: &str) -> std::io::Result<Session> {
     let mut cmd = if cfg!(windows) {
         let mut c = wsl();

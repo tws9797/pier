@@ -40,7 +40,7 @@ demand and export loaded logs as plain text. See the [guide](docs/guide.md).
 ## Get started
 
 Pier targets Windows 11 x64 with WSL 2. Reuse a Docker Engine you already
-have or set up a dedicated one on first launch in rc.1. Starting Pier
+have or set up a dedicated one on first launch. Starting Pier
 at sign-in is **off by default**. Switching the Windows Docker context
 doesn't enable it.
 
@@ -64,6 +64,10 @@ For PowerShell, choose **Set up Windows CLI** in the wizard or Settings.
 Pier reuses existing tools and downloads missing ones on demand. Open
 a new terminal and try `docker --context pier ps`. Your default context
 stays the same unless you explicitly switch it in Settings.
+
+In rc.2, `docker --context pier compose up` can use Windows project
+folders directly. Pier translates drive-letter bind sources such as
+`C:\work\src` for the selected distro. See [Windows bind mounts](docs/guide.md#windows-bind-mounts).
 
 Closing the window leaves Pier in the tray. To exit, use **Quit** in
 the tray menu. [Read the guide](docs/guide.md) for idle behavior, keyboard

@@ -235,7 +235,7 @@ if (((Get-FileHash $config, $note).Hash -join ',') -ne $saved) {
 }
 Write-Output 'Verified default uninstall retained user data'
 
-if ($env:GITHUB_REF -in 'refs/heads/test/0.3.0','refs/heads/test/1.0.0-rc.1') {
+if ($env:GITHUB_REF -in 'refs/heads/test/0.3.0','refs/heads/test/1.0.0-rc.2') {
     $baseline = Join-Path $env:RUNNER_TEMP 'pier-0.2.0/src-tauri/target/candidate/Pier_0.2.0_x64-setup.exe'
     Invoke-PierSetup $baseline '/S /NS'
     Assert-PierInstalled '0.2.0'
@@ -255,7 +255,7 @@ if ($env:GITHUB_REF -in 'refs/heads/test/0.3.0','refs/heads/test/1.0.0-rc.1') {
     Uninstall-PierTestCopy
 }
 
-if ($env:GITHUB_REF -eq 'refs/heads/test/1.0.0-rc.1') {
+if ($env:GITHUB_REF -eq 'refs/heads/test/1.0.0-rc.2') {
     $baseline = Join-Path $env:RUNNER_TEMP 'pier-0.3.0/src-tauri/target/candidate/Pier_0.3.0_x64-setup.exe'
     Invoke-PierSetup $baseline '/S /NS'
     Assert-PierInstalled '0.3.0'

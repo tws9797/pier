@@ -76,6 +76,16 @@ Things worth knowing:
   wsl.exe goes away; left behind, it holds the distro up for ever. Pier's
   own process is in a job object, so its children end with it even on a
   crash.
+- The Windows pipe uses Hyper on both ends of one HTTP/1 session. Only
+  `POST /containers/create` (also with an API version prefix) buffers a
+  request body, up to 8 MiB and 30 seconds. Uploads and responses stream.
+  An HTTP 101 switch hands both read-ahead buffers back to the raw relay.
+- `bridge/mounts.rs` changes just the Windows source strings in
+  `HostConfig.Binds` and bind-type `HostConfig.Mounts`. Each create that
+  needs translation sends its distinct paths over stdin to one temporary
+  WSL process in the connection's distro. It runs `wslpath` on each path.
+  A five-second timeout or incomplete output rejects the whole create.
+  There is no persistent helper, global mount table or cross-distro cache.
 - The Windows pipe prefers `docker system dial-stdio` inside the distro.
   Docker can close its output while the client still has stdin open.
   The relay must forward that EOF so `docker exec` and `docker run` can
@@ -120,7 +130,7 @@ Things worth knowing:
   setting for all distros together. Clearing it restores the WSL default.
   Pier edits the memory entries and preserves the other settings. WSL reads
   the file on its next VM startup. Pier never shuts down WSL to apply it.
-  On the rc.1 branch, CI uses a disposable Windows runner to compare Linux
+  On the RC branch, CI uses a disposable Windows runner to compare Linux
   `MemTotal` before and after VM restarts at 2 GB, 4 GB and the default.
 - Updates (`src-tauri/src/update.rs`): checks are manual unless the user
   enables `autoCheckUpdates` in Settings. The UI and backend both require
