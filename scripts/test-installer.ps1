@@ -255,12 +255,13 @@ if ($env:GITHUB_REF -in 'refs/heads/test/0.3.0','refs/heads/test/1.0.0-rc.2') {
     Uninstall-PierTestCopy
 }
 
-if ($env:GITHUB_REF -eq 'refs/heads/test/1.0.0-rc.2') {
-    $baseline = Join-Path $env:RUNNER_TEMP 'pier-0.3.0/src-tauri/target/candidate/Pier_0.3.0_x64-setup.exe'
+function Test-PierRestartUpgrade([string]$FromVersion) {
+    $baseline = Join-Path $env:RUNNER_TEMP "pier-$FromVersion/src-tauri/target/candidate/Pier_${FromVersion}_x64-setup.exe"
     Invoke-PierSetup $baseline '/S /NS'
-    Assert-PierInstalled '0.3.0'
-    '{"distro":"Pier Test","keepRunning":true,"requireChoice":true}' |
-        Set-Content -LiteralPath $config -NoNewline
+    Assert-PierInstalled $FromVersion
+    $settings = [ordered]@{ distro = 'Pier Test'; keepRunning = $true; requireChoice = $true }
+    if ($FromVersion -eq '1.0.0-rc.1') { $settings['language'] = 'zh' }
+    $settings | ConvertTo-Json -Compress | Set-Content -LiteralPath $config -NoNewline
     $saved = (Get-FileHash $config, $note).Hash -join ','
     # Use the same arguments as the updater. Wait for NSIS only because
     # its restarted child is expected to stay alive.
@@ -296,10 +297,15 @@ if ($env:GITHUB_REF -eq 'refs/heads/test/1.0.0-rc.2') {
         if ((Get-FileHash -LiteralPath $sessions).Hash -ne $sessionHash) {
             throw 'A second launch replaced the running session'
         }
-        Write-Output 'Verified upgrade from 0.3.0, automatic restart, single instance and retained settings'
+        Write-Output "Verified upgrade from $FromVersion to $version, automatic restart, single instance and retained settings"
         Assert-PierLoginDisabled 'upgrade, restart and second launch'
     } finally {
         if (!$app.HasExited) { $app.Kill($true); $app.WaitForExit() }
     }
     Uninstall-PierTestCopy
+}
+
+if ($env:GITHUB_REF -eq 'refs/heads/test/1.0.0-rc.2') {
+    Test-PierRestartUpgrade '0.3.0'
+    Test-PierRestartUpgrade '1.0.0-rc.1'
 }

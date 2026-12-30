@@ -64,6 +64,7 @@ jobs:
           $sources = [ordered]@{ '0.2.0' = 'fb201fe5ce7affac121d9cefb661036e39388415' }
           if ($env:GITHUB_REF -eq 'refs/heads/test/1.0.0-rc.2') {
             $sources['0.3.0'] = 'be6e1fd98b279ac97b8d7c45013918d882ec25e5'
+            $sources['1.0.0-rc.1'] = '1ef8385df8fdee9848031212e38bde6a2c7631af'
           }
           foreach ($ver in $sources.Keys) {
             $baseline = Join-Path $env:RUNNER_TEMP "pier-$ver"

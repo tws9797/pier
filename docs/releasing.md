@@ -148,8 +148,9 @@ require a running Docker engine.
 
 Both `test/0.3.0` and `test/1.0.0-rc.2` build the 0.2.0 baseline from
 commit `fb201fe` to check that an update opt-in and a missing target
-survive the upgrade. The RC branch also builds 0.3.0 from `be6e1fd`
-and runs the installer with the updater's restart arguments. Verify the
+survive the upgrade. The RC branch also builds 0.3.0 from `be6e1fd` and
+1.0.0-rc.1 from `1ef8385` and upgrades each using the updater's restart
+arguments. The rc.1 case includes the saved language preference. Verify the
 window reopens, a second launch returns to the same instance and user
 settings survive. This exercises the installer without downloading an
 unpublished update.
